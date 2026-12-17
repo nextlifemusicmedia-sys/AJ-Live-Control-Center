@@ -99,6 +99,7 @@ async function migrate() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
     ALTER TABLE activity_logs ADD COLUMN IF NOT EXISTS user_id BIGINT REFERENCES app_users(id) ON DELETE SET NULL;
+    ALTER TABLE activity_logs ADD COLUMN IF NOT EXISTS hidden BOOLEAN NOT NULL DEFAULT FALSE;
     CREATE INDEX IF NOT EXISTS idx_broadcasts_channel ON broadcasts(channel_id);
     CREATE INDEX IF NOT EXISTS idx_activity_created ON activity_logs(created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_activity_user_action ON activity_logs(user_id, action, created_at DESC);

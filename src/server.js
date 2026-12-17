@@ -58,6 +58,8 @@ app.use((req, res, next) => {
 const TZ = /^[A-Za-z0-9_\/+\-]+$/.test(process.env.LIMIT_TZ || '') ? process.env.LIMIT_TZ : 'Asia/Kolkata';
 const DAY_START = `(date_trunc('day', NOW() AT TIME ZONE '${TZ}') AT TIME ZONE '${TZ}')`;
 const START_WINDOW_HOURS = 24;
+const HISTORY_MINUTES = 20;
+const VISIBLE_LOG = `NOT a.hidden AND a.created_at > NOW() - INTERVAL '${HISTORY_MINUTES} minutes'`;
 const ACCESS = `(u.role='admin' OR (SELECT COUNT(*) FROM channels c2 JOIN google_accounts g2 ON g2.id=c2.google_account_id WHERE g2.owner_user_id=u.id AND c2.id<=c.id)<=u.max_channels)`;
 const LIVE_STATES = `('live','liveStarting')`;
 const UPCOMING_STATES = `('created','ready','testing','testStarting')`;
@@ -345,7 +347,7 @@ app.get('/', requireLogin, async (req, res, next) => {
       COUNT(*) FILTER(WHERE b.lifecycle_status IN ${UPCOMING_STATES})::int AS upcoming,
       COUNT(*) FILTER(WHERE ${STARTABLE} AND b.created_at >= NOW() - INTERVAL '1 hour' AND b.youtube_stream_id IS NOT NULL)::int AS startable
       FROM broadcasts b JOIN channels c ON c.id=b.channel_id JOIN google_accounts g ON g.id=c.google_account_id JOIN app_users u ON u.id=g.owner_user_id WHERE g.owner_user_id=$1 AND ${ACCESS}`, [uid])).rows[0];
-    const logs = (await pool.query(`SELECT a.*,c.title AS channel_title FROM activity_logs a LEFT JOIN channels c ON c.id=a.channel_id WHERE a.user_id=$1 ORDER BY a.created_at DESC LIMIT 5`, [uid])).rows;
+    const logs = (await pool.query(`SELECT a.*,c.title AS channel_title FROM activity_logs a LEFT JOIN channels c ON c.id=a.channel_id WHERE a.user_id=$1 AND ${VISIBLE_LOG} ORDER BY a.created_at DESC LIMIT 5`, [uid])).rows;
     res.render('home', { active: 'home', accounts, channels, counts: { live: c.live }, upcomingCount: c.upcoming, startable: c.startable, logs, usage: await usageToday(uid) });
   } catch (e) { next(e); }
 });
@@ -575,9 +577,23 @@ app.post('/bulk/thumbnail', requireLogin, upload.single('thumbnail'), async (req
 });
 
 // ---------- history ----------
+// Aaj ke success records daily limit ginne ke liye din bhar rakhe jaate hain (screen par nahin dikhte), baaki delete.
+async function purgeHistory(userId, minutes = HISTORY_MINUTES) {
+  await pool.query(`DELETE FROM activity_logs WHERE user_id=$1 AND created_at <= NOW() - make_interval(mins => $2) AND (status<>'success' OR created_at < ${DAY_START})`, [userId, minutes]);
+}
+app.post('/history/clear', requireLogin, async (req, res, next) => {
+  try {
+    const uid = req.session.user.id;
+    await purgeHistory(uid, 0);
+    await pool.query('UPDATE activity_logs SET hidden=TRUE WHERE user_id=$1', [uid]);
+    flash(req, 'History saaf ho gayi.');
+    res.redirect('/history');
+  } catch (e) { next(e); }
+});
 app.get('/history', requireLogin, async (req, res, next) => {
   try {
-    const logs = (await pool.query(`SELECT a.*,c.title AS channel_title FROM activity_logs a LEFT JOIN channels c ON c.id=a.channel_id WHERE a.user_id=$1 ORDER BY a.created_at DESC LIMIT 100`, [req.session.user.id])).rows;
+    await purgeHistory(req.session.user.id);
+    const logs = (await pool.query(`SELECT a.*,c.title AS channel_title FROM activity_logs a LEFT JOIN channels c ON c.id=a.channel_id WHERE a.user_id=$1 AND ${VISIBLE_LOG} ORDER BY a.created_at DESC LIMIT 100`, [req.session.user.id])).rows;
     res.render('history', { active: 'history', logs });
   } catch (e) { next(e); }
 });
