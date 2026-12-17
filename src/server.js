@@ -411,14 +411,18 @@ app.post('/channels/:id/sync', requireLogin, async (req, res) => {
 });
 
 // ---------- broadcasts ----------
+// Page open karne par har channel zyada se zyada 5 minute mein ek baar auto-sync hota hai.
+const SYNC_GAP_MS = 5 * 60 * 1000;
+const lastAutoSync = new Map();
 app.get('/broadcasts', requireLogin, async (req, res, next) => {
   try {
     const uid = req.session.user.id;
     // Quietly refresh YouTube state on page load; no manual Sync button is needed.
     const channelsToRefresh = await userChannels(uid);
-    await mapLimit(channelsToRefresh, 3, async ch => { try { await yt.refreshBroadcasts(ch.google_account_id, ch); } catch (e) { console.warn('[auto broadcast refresh]', ch.title, e.message); } });
-    const filter = ['all', 'live', 'upcoming', 'ended'].includes(req.query.f) ? req.query.f : 'all';
-    const where = { all: `AND (b.created_at >= NOW() - INTERVAL '1 hour' OR b.lifecycle_status IN ${LIVE_STATES} OR (b.lifecycle_status IN ('complete','revoked') AND b.created_at=(SELECT MAX(b2.created_at) FROM broadcasts b2 WHERE b2.channel_id=b.channel_id AND b2.lifecycle_status IN ('complete','revoked'))))`, live: `AND b.lifecycle_status IN ${LIVE_STATES}`, upcoming: `AND b.lifecycle_status IN ${UPCOMING_STATES}`, ended: `AND b.lifecycle_status IN ('complete','revoked')` }[filter];
+    await mapLimit(channelsToRefresh.filter(ch => Date.now() - (lastAutoSync.get(ch.id) || 0) >= SYNC_GAP_MS), 3, async ch => { try { await yt.refreshBroadcasts(ch.google_account_id, ch); lastAutoSync.set(ch.id, Date.now()); } catch (e) { console.warn('[auto broadcast refresh]', ch.title, e.message); } });
+    const filter = ['all', 'live', 'upcoming'].includes(req.query.f) ? req.query.f : 'all';
+    // Completed/revoked broadcasts are never listed here. Public, unlisted and private all stay.
+    const where = `AND COALESCE(b.lifecycle_status,'') NOT IN ('complete','revoked') ` + { all: `AND (b.created_at >= NOW() - INTERVAL '1 hour' OR b.lifecycle_status IN ${LIVE_STATES})`, live: `AND b.lifecycle_status IN ${LIVE_STATES}`, upcoming: `AND b.lifecycle_status IN ${UPCOMING_STATES}` }[filter];
     const broadcasts = await userBroadcasts(uid, where);
     const c = (await pool.query(`SELECT COUNT(*) FILTER(WHERE b.lifecycle_status IN ${LIVE_STATES})::int AS live, COUNT(*) FILTER(WHERE ${STARTABLE} AND b.created_at >= NOW() - INTERVAL '1 hour' AND b.youtube_stream_id IS NOT NULL)::int AS startable
       FROM broadcasts b JOIN channels c ON c.id=b.channel_id JOIN google_accounts g ON g.id=c.google_account_id JOIN app_users u ON u.id=g.owner_user_id WHERE g.owner_user_id=$1 AND ${ACCESS}`, [uid])).rows[0];

@@ -123,13 +123,21 @@ async function refreshBroadcasts(accountId, channelRow) {
     items.push(...(res.data.items || [])); pageToken = res.data.nextPageToken;
   } while (pageToken && items.length < 200);
   for (const b of items) {
+    const state = b.status?.lifeCycleStatus;
+    if (state === 'complete' || state === 'revoked') {
+      // Completed live ki nayi row nahin banti; pehle se saved row ka status hi badalta hai.
+      await pool.query('UPDATE broadcasts SET lifecycle_status=$3,last_synced_at=NOW() WHERE channel_id=$1 AND youtube_broadcast_id=$2 AND lifecycle_status IS DISTINCT FROM $3', [channelRow.id, b.id, state]);
+      continue;
+    }
     await pool.query(
       `INSERT INTO broadcasts (channel_id,youtube_broadcast_id,youtube_stream_id,title,description,scheduled_start_time,privacy_status,lifecycle_status,youtube_url,last_synced_at)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,NOW())
        ON CONFLICT (channel_id,youtube_broadcast_id) DO UPDATE SET
        title=EXCLUDED.title,description=EXCLUDED.description,scheduled_start_time=EXCLUDED.scheduled_start_time,
        privacy_status=EXCLUDED.privacy_status,lifecycle_status=EXCLUDED.lifecycle_status,
-       youtube_stream_id=EXCLUDED.youtube_stream_id,last_synced_at=NOW()`,
+       youtube_stream_id=EXCLUDED.youtube_stream_id,last_synced_at=NOW()
+       WHERE (broadcasts.title,broadcasts.description,broadcasts.scheduled_start_time,broadcasts.privacy_status,broadcasts.lifecycle_status,broadcasts.youtube_stream_id)
+       IS DISTINCT FROM (EXCLUDED.title,EXCLUDED.description,EXCLUDED.scheduled_start_time,EXCLUDED.privacy_status,EXCLUDED.lifecycle_status,EXCLUDED.youtube_stream_id)`,
       [channelRow.id,b.id,b.contentDetails?.boundStreamId || null,b.snippet?.title || '',
        b.snippet?.description || '',b.snippet?.scheduledStartTime || null,b.status?.privacyStatus || null,
        b.status?.lifeCycleStatus || 'unknown',`https://www.youtube.com/watch?v=${b.id}`]
