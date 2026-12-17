@@ -105,11 +105,8 @@
       if (isNaN(d.getTime())) { e.preventDefault(); window.alert('Sahi start time chuniye.'); return; }
       if (iso) iso.value = d.toISOString();
     }
-    var missing = picked.some(function (c) {
-      var id = c.value, t = form.elements['title_' + id];
-      return !((t && t.value.trim()) || (cTitle && cTitle.value.trim()));
-    });
-    if (missing) { e.preventDefault(); window.alert('Har selected channel ke liye title chahiye (common ya alag).'); return; }
+    var titleField = form.elements['title'];
+    if (!titleField || !titleField.value.trim()) { e.preventDefault(); window.alert('Live title chahiye.'); return; }
     var msg = picked.length === 1 ? 'Is channel par live broadcast banayein?' : picked.length + ' channels par live broadcast banayein?';
     if (!window.confirm(msg)) e.preventDefault();
   });

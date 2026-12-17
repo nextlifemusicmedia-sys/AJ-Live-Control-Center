@@ -85,13 +85,22 @@ async function createBroadcast(accountId, channelId, data) {
       title: data.title,
       description: data.description || '',
       scheduledStartTime: new Date(data.scheduledStartTime).toISOString(),
-      categoryId: data.categoryId || '10'
+      ...(data.categoryId ? { categoryId: String(data.categoryId) } : {})
     },
-    status: { privacyStatus: data.privacyStatus || 'public', selfDeclaredMadeForKids: false },
+    status: { privacyStatus: data.privacyStatus || 'public', selfDeclaredMadeForKids: data.madeForKids === true },
     contentDetails: { enableAutoStart: false, enableAutoStop: false, recordFromStart: true, enableDvr: true }
   };
   const created = await yt.liveBroadcasts.insert({ part: ['snippet','status','contentDetails'], requestBody: body });
   const broadcast = created.data;
+  if (data.tags && String(data.tags).trim()) {
+    const video = await yt.videos.list({ part: ['snippet'], id: [broadcast.id] });
+    const v = video.data.items?.[0];
+    if (v) {
+      const snippet = { ...v.snippet, tags: String(data.tags).split(',').map(x => x.trim()).filter(Boolean).slice(0, 500) };
+      await yt.videos.update({ part: ['snippet'], requestBody: { id: broadcast.id, snippet } });
+    }
+  }
+  if (data.thumbnailPath) await setThumbnail(accountId, broadcast.id, data.thumbnailPath);
   await pool.query(
     `INSERT INTO broadcasts (channel_id,youtube_broadcast_id,youtube_stream_id,title,description,scheduled_start_time,privacy_status,lifecycle_status,youtube_url,last_synced_at)
      VALUES ($1,$2,NULL,$3,$4,$5,$6,$7,$8,NOW())
@@ -169,16 +178,36 @@ async function updateBroadcast(accountId, broadcastId, data) {
   if (data.tags !== undefined) {
     const video = await yt.videos.list({ part: ['snippet'], id: [broadcastId] });
     const v = video.data.items?.[0];
-    if (!v) throw new Error('Video metadata is not available yet; title/description updated, tags could not be changed.');
-    const vs = { ...v.snippet, tags: data.tags.split(',').map(x => x.trim()).filter(Boolean) };
+    if (!v) throw new Error('Video metadata is not available yet; tags could not be changed.');
+    const vs = { ...v.snippet, tags: String(data.tags).split(',').map(x => x.trim()).filter(Boolean).slice(0, 500) };
     await yt.videos.update({ part: ['snippet'], requestBody: { id: broadcastId, snippet: vs } });
+  }
+  if (data.privacyStatus || data.madeForKids !== undefined) {
+    const status = { ...b.status };
+    if (data.privacyStatus) status.privacyStatus = data.privacyStatus;
+    if (data.madeForKids !== undefined) status.selfDeclaredMadeForKids = data.madeForKids === true;
+    await yt.liveBroadcasts.update({ part: ['status'], requestBody: { id: broadcastId, status } });
   }
   return updated.data;
 }
+
+async function getBroadcastDetails(accountId, broadcastId) {
+  const auth = await authForAccount(accountId);
+  const yt = google.youtube({ version: 'v3', auth });
+  const br = await yt.liveBroadcasts.list({ part: ['id','snippet','status','contentDetails'], id: [broadcastId] });
+  const b = br.data.items?.[0];
+  if (!b) throw new Error('Broadcast not found on YouTube.');
+  const vr = await yt.videos.list({ part: ['snippet'], id: [broadcastId] });
+  const v = vr.data.items?.[0];
+  return { title: b.snippet?.title || '', description: b.snippet?.description || '', categoryId: b.snippet?.categoryId || undefined,
+    tags: (v?.snippet?.tags || []).join(', '), privacyStatus: b.status?.privacyStatus || 'unlisted',
+    madeForKids: Boolean(b.status?.selfDeclaredMadeForKids), thumbnailUrl: v?.snippet?.thumbnails?.maxres?.url || v?.snippet?.thumbnails?.high?.url || v?.snippet?.thumbnails?.default?.url || null };
+}
+
 async function setThumbnail(accountId, broadcastId, filePath) {
   const auth = await authForAccount(accountId);
   const yt = google.youtube({ version: 'v3', auth });
   const result = await yt.thumbnails.set({ videoId: broadcastId, media: { body: require('fs').createReadStream(filePath) } });
   return result.data;
 }
-module.exports = { oauthClient, SCOPES, saveTokens, authForAccount, discoverChannels, listStreams, createBroadcast, refreshBroadcasts, bindBroadcast, transitionBroadcast, updateBroadcast, setThumbnail };
+module.exports = { oauthClient, SCOPES, saveTokens, authForAccount, discoverChannels, listStreams, createBroadcast, refreshBroadcasts, bindBroadcast, transitionBroadcast, updateBroadcast, setThumbnail, getBroadcastDetails };

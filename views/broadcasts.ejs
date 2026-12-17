@@ -1,29 +1,31 @@
 <%- include('partials/head', {title:'Broadcasts'}) %>
 <%- include('partials/nav', {active:'broadcasts'}) %>
-<div class="pagehead"><div><p class="eyebrow">Live operations</p><h1>Broadcasts</h1><p class="sub">Start / Stop All ya selected broadcasts par ek saath action chalaiye.</p></div><div class="actions"><a class="btn" href="/golive">＋ Go Live</a>
-<form method="post" action="/broadcasts/sync"><input type="hidden" name="_next" value="/broadcasts"><button class="ghost" type="submit">⟳ Sync from YouTube</button></form></div></div>
+<div class="pagehead"><div><p class="eyebrow">Live operations</p><h1>Broadcasts</h1><p class="sub">Pichhle 1 ghante ki nayi broadcasts aur abhi chal rahi lives manage karein.</p></div><div class="actions"><a class="btn" href="/golive">＋ Go Live</a>
+</div></div>
 
 <div class="ctarow" style="grid-template-columns:1fr 1fr;margin-bottom:18px">
   <form method="post" action="/bulk/start-all" data-confirm="Sabhi ready broadcasts START karein? Har broadcast ki linked YouTube stream 'active' honi chahiye."><input type="hidden" name="_next" value="/broadcasts"><button class="cta green" type="submit">▶ Start All<small><%= startable %> ready (stream bound)</small></button></form>
   <form method="post" action="/bulk/end-all" data-confirm="Sabhi live broadcasts END karein? External encoder band nahi hoga."><input type="hidden" name="_next" value="/broadcasts"><button class="cta stop" type="submit">■ Stop All<small><%= liveCount %> live abhi</small></button></form>
 </div>
 
+<p class="hint">All view mein pichhle 1 ghante ki broadcasts aur sabhi currently-live broadcasts dikhte hain. Start All sirf pichhle 1 ghante ki ready broadcasts par chalega.</p>
 <div class="filters"><% [['all','All'],['live','Live'],['upcoming','Upcoming'],['ended','Ended']].forEach(function(f){ %><a href="/broadcasts?f=<%= f[0] %>"<%- filter===f[0] ? ' class="on"' : '' %>><%= f[1] %></a><% }) %></div>
 
-<% if(!broadcasts.length){ %><div class="empty">Is filter mein koi broadcast nahin. Naya banayein ya "Sync from YouTube" dabayein.</div><% } else { %>
+<% if(!broadcasts.length){ %><div class="empty">Is filter mein koi broadcast nahin. Nayi broadcast banane ke liye Go Live dabayein.</div><% } else { %>
 <div class="card" style="padding:0">
-<form method="post" id="bulkForm" data-needsel=".bcheck" data-selmsg="Pehle kam se kam ek broadcast chuniye." style="padding:14px 16px 0"><input type="hidden" name="_next" value="/broadcasts?f=<%= filter %>">
+<form method="post" enctype="multipart/form-data" id="bulkForm"  style="padding:14px 16px 0"><input type="hidden" name="_next" value="/broadcasts?f=<%= filter %>">
   <div class="bulkbar"><label class="check"><input type="checkbox" data-selectall=".bcheck"> Sabhi chunein</label><span class="grow"></span>
   <button class="btn green sm" type="submit" formaction="/bulk/start" data-confirm="Selected broadcasts START karein?">▶ Start Selected</button>
-  <button class="btn danger sm" type="submit" formaction="/bulk/end" data-confirm="Selected broadcasts END karein? External encoder band nahi hoga.">■ End Selected</button></div></form>
+  <button class="btn danger sm" type="submit" formaction="/bulk/end" data-confirm="Selected broadcasts END karein? External encoder band nahi hoga.">■ End Selected</button><label class="muted">Common thumbnail <input type="file" name="thumbnail" accept="image/jpeg,image/png"></label><button class="ghost sm" type="submit" formaction="/bulk/thumbnail" data-confirm="Selected live broadcasts ka thumbnail replace karein?">Apply Thumbnail (no selection = ALL Live)</button></div></form>
 <div class="tablewrap"><table><thead><tr><th></th><th>Channel</th><th>Live title</th><th>Schedule</th><th>Status</th><th>Stream</th><th>Controls</th></tr></thead><tbody>
-<% broadcasts.forEach(function(b){ const st = b.lifecycle_status||'unknown'; %>
+<% const latestEndedChannels = new Set(); broadcasts.forEach(function(b){ const st = b.lifecycle_status||'unknown'; const showReuse = (st==='complete'||st==='revoked') && !latestEndedChannels.has(String(b.channel_id)); if (showReuse) latestEndedChannels.add(String(b.channel_id)); %>
 <tr><td><input class="bcheck" type="checkbox" form="bulkForm" name="broadcastIds" value="<%= b.id %>"></td>
 <td><%= b.channel_title %></td><td class="wrap"><%= b.title %></td>
 <td><% if(b.scheduled_start_time){ %><time class="lt" datetime="<%= new Date(b.scheduled_start_time).toISOString() %>"></time><% } else { %>—<% } %></td>
 <td><span class="pill <%= st %>"><%= st %></span></td>
 <td><% if(b.youtube_stream_id){ %><span class="pill ok">bound</span><% } else if(st==='complete'||st==='revoked'){ %>—<% } else { %><a href="/broadcasts/<%= b.id %>/edit"><span class="pill warn">bind karein</span></a><% } %></td>
 <td><div class="actions"><a class="btn ghost sm" href="/broadcasts/<%= b.id %>/edit">Edit</a><% if(b.youtube_url){ %><a class="btn ghost sm" target="_blank" rel="noopener" href="<%= b.youtube_url %>">YouTube ↗</a><% } %>
+<% if(showReuse){ %><form method="post" action="/broadcasts/<%= b.id %>/reuse" data-confirm="Is ended Live ki settings copy karke nayi Broadcast banayein?"><input type="hidden" name="_csrf" value="<%= csrfToken %>"><button class="ghost sm" type="submit">Reuse Latest Ended Live</button></form><% } %>
 <% if(st!=='complete' && st!=='revoked' && st!=='live' && st!=='liveStarting'){ %><form method="post" action="/broadcasts/<%= b.id %>/start" data-confirm="Ye broadcast START karein?"><input type="hidden" name="_next" value="/broadcasts?f=<%= filter %>"><button class="green sm" type="submit">Start</button></form><% } %>
 <% if(st==='live' || st==='liveStarting' || st==='testing'){ %><form method="post" action="/broadcasts/<%= b.id %>/end" data-confirm="Ye broadcast END karein? Encoder band nahi hoga."><input type="hidden" name="_next" value="/broadcasts?f=<%= filter %>"><button class="danger sm" type="submit">End</button></form><% } %></div></td></tr>
 <% }) %></tbody></table></div></div>

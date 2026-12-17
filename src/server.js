@@ -38,7 +38,7 @@ app.use(session({
 app.use((req, res, next) => {
   if (!req.session.csrfToken) req.session.csrfToken = crypto.randomBytes(24).toString('hex');
   res.locals.csrfToken = req.session.csrfToken;
-  if (req.method === 'POST' && req.path !== '/login' && !req.path.endsWith('/thumbnail') && req.body?._csrf !== req.session.csrfToken) {
+  if (req.method === 'POST' && req.path !== '/login' && req.path !== '/golive' && !req.path.endsWith('/thumbnail') && req.body?._csrf !== req.session.csrfToken) {
     return res.status(403).send('Security token expired. Refresh the page and try again.');
   }
   next();
@@ -152,7 +152,7 @@ async function userChannels(userId) {
   return (await pool.query(`SELECT c.*,g.google_email FROM channels c JOIN google_accounts g ON g.id=c.google_account_id JOIN app_users u ON u.id=g.owner_user_id WHERE g.owner_user_id=$1 AND ${ACCESS} ORDER BY g.google_email,c.title`, [userId])).rows;
 }
 async function userBroadcasts(userId, where = '', params = [], limit = 250) {
-  return (await pool.query(`SELECT b.*,c.title AS channel_title,c.google_account_id FROM broadcasts b JOIN channels c ON c.id=b.channel_id JOIN google_accounts g ON g.id=c.google_account_id JOIN app_users u ON u.id=g.owner_user_id WHERE g.owner_user_id=$1 AND ${ACCESS} ${where} ORDER BY (b.lifecycle_status IN ${LIVE_STATES}) DESC, b.scheduled_start_time DESC NULLS LAST, b.created_at DESC LIMIT ${limit}`, [userId, ...params])).rows;
+  return (await pool.query(`SELECT b.*,c.title AS channel_title,c.google_account_id FROM broadcasts b JOIN channels c ON c.id=b.channel_id JOIN google_accounts g ON g.id=c.google_account_id JOIN app_users u ON u.id=g.owner_user_id WHERE g.owner_user_id=$1 AND ${ACCESS} ${where} ORDER BY (b.lifecycle_status IN ${LIVE_STATES}) DESC, CASE WHEN b.lifecycle_status IN ('complete','revoked') THEN b.created_at END DESC, b.scheduled_start_time DESC NULLS LAST, b.created_at DESC LIMIT ${limit}`, [userId, ...params])).rows;
 }
 async function getBroadcast(userId, id) {
   if (!/^\d+$/.test(String(id))) return undefined;
@@ -343,7 +343,7 @@ app.get('/', requireLogin, async (req, res, next) => {
     const channels = await userChannels(uid);
     const c = (await pool.query(`SELECT COUNT(*) FILTER(WHERE b.lifecycle_status IN ${LIVE_STATES})::int AS live,
       COUNT(*) FILTER(WHERE b.lifecycle_status IN ${UPCOMING_STATES})::int AS upcoming,
-      COUNT(*) FILTER(WHERE ${STARTABLE} AND b.youtube_stream_id IS NOT NULL)::int AS startable
+      COUNT(*) FILTER(WHERE ${STARTABLE} AND b.created_at >= NOW() - INTERVAL '1 hour' AND b.youtube_stream_id IS NOT NULL)::int AS startable
       FROM broadcasts b JOIN channels c ON c.id=b.channel_id JOIN google_accounts g ON g.id=c.google_account_id JOIN app_users u ON u.id=g.owner_user_id WHERE g.owner_user_id=$1 AND ${ACCESS}`, [uid])).rows[0];
     const logs = (await pool.query(`SELECT a.*,c.title AS channel_title FROM activity_logs a LEFT JOIN channels c ON c.id=a.channel_id WHERE a.user_id=$1 ORDER BY a.created_at DESC LIMIT 5`, [uid])).rows;
     res.render('home', { active: 'home', accounts, channels, counts: { live: c.live }, upcomingCount: c.upcoming, startable: c.startable, logs, usage: await usageToday(uid) });
@@ -356,47 +356,40 @@ app.get('/golive', requireLogin, async (req, res, next) => {
     const uid = req.session.user.id;
     const channels = await userChannels(uid);
     const preselect = [].concat(req.query.ch || []).map(String);
-    let streams = [];
-    if (preselect.length === 1) {
-      const ch = channels.find(x => String(x.id) === preselect[0]);
-      if (ch) { try { streams = (await yt.listStreams(ch.google_account_id)).filter(s => s.contentDetails?.isReusable !== false).map(s => ({ id: s.id, title: s.snippet?.title || s.id, status: s.status?.streamStatus || 'unknown' })); } catch (e) { console.warn('[streams]', e.message); } }
-    }
     const used = (await usageToday(uid))['CREATE / SCHEDULE'] || 0;
-    res.render('golive', { active: 'golive', channels, preselect, streams, used });
+    res.render('golive', { active: 'golive', channels, preselect, used });
   } catch (e) { next(e); }
 });
 app.get('/channels/:id/create', (req, res) => res.redirect(`/golive?ch=${encodeURIComponent(req.params.id)}`));
-app.post('/golive', requireLogin, async (req, res) => {
+app.post('/golive', requireLogin, upload.single('thumbnail'), async (req, res) => {
+  if (req.body?._csrf !== req.session.csrfToken) { if (req.file) fs.promises.unlink(req.file.path).catch(() => {}); return res.status(403).send('Security token expired. Refresh the page and try again.'); }
   const picked = ids(req.body.channelIds).slice(0, 50);
-  if (!picked.length) { flash(req, 'Kam se kam ek channel chuniye.'); return res.redirect('/golive'); }
-  let when;
-  try {
-    when = req.body.scheduledStartTime ? new Date(req.body.scheduledStartTime) : null;
-    if (!when || !Number.isFinite(when.getTime())) throw new Error('Valid start time chahiye.');
-    // Legacy fallback when the browser could not send an ISO string.
-    if (!/Z$|[+-]\d\d:?\d\d$/.test(String(req.body.scheduledStartTime)) && req.body.timezoneOffsetMinutes !== undefined) when = new Date(when.getTime() + Number(req.body.timezoneOffsetMinutes) * 60000);
-    if (when.getTime() < Date.now() - 60000) throw new Error('Start time past mein nahin ho sakta.');
-  } catch (e) { flash(req, `Create failed: ${e.message}`); return res.redirect('/golive'); }
-  const privacy = ['public', 'unlisted', 'private'].includes(req.body.privacyStatus) ? req.body.privacyStatus : 'public';
-  const category = /^\d{1,3}$/.test(String(req.body.categoryId || '')) ? String(req.body.categoryId) : '10';
+  if (!picked.length) { if (req.file) fs.promises.unlink(req.file.path).catch(() => {}); flash(req, 'Kam se kam ek channel chuniye.'); return res.redirect('/golive'); }
   const successes = [], failures = [];
-  for (const id of picked) {
-    const ch = await ownedChannel(req.session.user.id, id);
-    try {
-      if (!ch) throw new Error('Channel not found or access denied.');
-      const title = String(req.body[`title_${id}`] || req.body.title || '').trim().slice(0, 100);
-      if (!title) throw new Error('Title chahiye.');
-      const description = cleanDesc(req.body[`desc_${id}`] || req.body.description || '');
-      await checkDailyLimit(req.session.user, 'CREATE / SCHEDULE');
-      const b = await yt.createBroadcast(ch.google_account_id, ch.id, { title, description, scheduledStartTime: when.toISOString(), privacyStatus: privacy, categoryId: category, streamId: picked.length === 1 ? (req.body.streamId || undefined) : undefined });
-      await logAction(req.session.user.id, ch.id, 'CREATE / SCHEDULE', 'success', `Created broadcast ${b.id}`);
-      successes.push(`${ch.title}: ${title}`);
-    } catch (e) {
-      failures.push(`${ch?.title || id}: ${e.message}`);
-      if (ch) await logAction(req.session.user.id, ch.id, 'CREATE / SCHEDULE', 'error', e.message);
+  try {
+    for (const id of picked) {
+      const ch = await ownedChannel(req.session.user.id, id);
+      try {
+        if (!ch) throw new Error('Channel not found or access denied.');
+        const title = String(req.body.title || '').trim().slice(0, 100);
+        if (!title) throw new Error('Title chahiye.');
+        const description = cleanDesc(req.body.description || '');
+        await checkDailyLimit(req.session.user, 'CREATE / SCHEDULE');
+        const startAt = new Date(Date.now() + 2 * 60 * 1000).toISOString();
+        const b = await yt.createBroadcast(ch.google_account_id, ch.id, {
+          title, description, tags: req.body.tags || '', scheduledStartTime: startAt,
+          privacyStatus: ['public','unlisted','private'].includes(req.body.privacyStatus) ? req.body.privacyStatus : 'unlisted',
+          madeForKids: req.body.madeForKids === 'true', thumbnailPath: req.file?.path
+        });
+        await logAction(req.session.user.id, ch.id, 'CREATE / SCHEDULE', 'success', `Created broadcast ${b.id}`);
+        successes.push(`${ch.title}: ${title}`);
+      } catch (e) {
+        failures.push(`${ch?.title || id}: ${e.message}`);
+        if (ch) await logAction(req.session.user.id, ch.id, 'CREATE / SCHEDULE', 'error', e.message);
+      }
     }
-  }
-  req.session.bulkResult = { summary: `Create / Schedule complete — ${successes.length} success, ${failures.length} failed.${picked.length > 1 || !req.body.streamId ? ' Ab har broadcast ke Edit page se uska reusable YouTube Live Stream bind karein.' : ''}`, successes, failures };
+    req.session.bulkResult = { summary: `Create complete — ${successes.length} success, ${failures.length} failed.`, successes, failures };
+  } finally { if (req.file) fs.promises.unlink(req.file.path).catch(() => {}); }
   res.redirect('/broadcasts');
 });
 
@@ -421,10 +414,13 @@ app.post('/channels/:id/sync', requireLogin, async (req, res) => {
 app.get('/broadcasts', requireLogin, async (req, res, next) => {
   try {
     const uid = req.session.user.id;
+    // Quietly refresh YouTube state on page load; no manual Sync button is needed.
+    const channelsToRefresh = await userChannels(uid);
+    await mapLimit(channelsToRefresh, 3, async ch => { try { await yt.refreshBroadcasts(ch.google_account_id, ch); } catch (e) { console.warn('[auto broadcast refresh]', ch.title, e.message); } });
     const filter = ['all', 'live', 'upcoming', 'ended'].includes(req.query.f) ? req.query.f : 'all';
-    const where = { all: '', live: `AND b.lifecycle_status IN ${LIVE_STATES}`, upcoming: `AND b.lifecycle_status IN ${UPCOMING_STATES}`, ended: `AND b.lifecycle_status IN ('complete','revoked')` }[filter];
+    const where = { all: `AND (b.created_at >= NOW() - INTERVAL '1 hour' OR b.lifecycle_status IN ${LIVE_STATES} OR (b.lifecycle_status IN ('complete','revoked') AND b.created_at=(SELECT MAX(b2.created_at) FROM broadcasts b2 WHERE b2.channel_id=b.channel_id AND b2.lifecycle_status IN ('complete','revoked'))))`, live: `AND b.lifecycle_status IN ${LIVE_STATES}`, upcoming: `AND b.lifecycle_status IN ${UPCOMING_STATES}`, ended: `AND b.lifecycle_status IN ('complete','revoked')` }[filter];
     const broadcasts = await userBroadcasts(uid, where);
-    const c = (await pool.query(`SELECT COUNT(*) FILTER(WHERE b.lifecycle_status IN ${LIVE_STATES})::int AS live, COUNT(*) FILTER(WHERE ${STARTABLE} AND b.youtube_stream_id IS NOT NULL)::int AS startable
+    const c = (await pool.query(`SELECT COUNT(*) FILTER(WHERE b.lifecycle_status IN ${LIVE_STATES})::int AS live, COUNT(*) FILTER(WHERE ${STARTABLE} AND b.created_at >= NOW() - INTERVAL '1 hour' AND b.youtube_stream_id IS NOT NULL)::int AS startable
       FROM broadcasts b JOIN channels c ON c.id=b.channel_id JOIN google_accounts g ON g.id=c.google_account_id JOIN app_users u ON u.id=g.owner_user_id WHERE g.owner_user_id=$1 AND ${ACCESS}`, [uid])).rows[0];
     res.render('broadcasts', { active: 'broadcasts', broadcasts, filter, liveCount: c.live, startable: c.startable });
   } catch (e) { next(e); }
@@ -458,12 +454,12 @@ app.post('/bulk/:action', requireLogin, async (req, res, next) => {
     const isStart = action.startsWith('start'), all = action.endsWith('-all'), uid = req.session.user.id;
     let rows, skipped = [];
     if (all) {
-      rows = await userBroadcasts(uid, isStart ? `AND ${STARTABLE}` : `AND b.lifecycle_status IN ${LIVE_STATES}`, [], 500);
+      rows = await userBroadcasts(uid, isStart ? `AND ${STARTABLE} AND b.created_at >= NOW() - INTERVAL '1 hour'` : `AND b.lifecycle_status IN ${LIVE_STATES}`, [], 500);
       if (isStart) {
         skipped = rows.filter(b => !b.youtube_stream_id).map(b => `${b.channel_title}: ${b.title} — stream bind nahin hai (Edit se bind karein)`);
         rows = rows.filter(b => b.youtube_stream_id);
       }
-      if (!rows.length && !skipped.length) { flash(req, isStart ? `Start karne layak koi broadcast nahin (agle ${START_WINDOW_HOURS} ghante ke ready broadcasts). Pehle "Sync from YouTube" try karein.` : 'Abhi koi broadcast live nahin hai.'); return res.redirect(nextUrl(req, '/broadcasts')); }
+      if (!rows.length && !skipped.length) { flash(req, isStart ? `Start karne layak koi broadcast nahin (pichhle 1 ghante mein bani ready broadcasts). YouTube par koi eligible broadcast nahin mili.` : 'Abhi koi broadcast live nahin hai.'); return res.redirect(nextUrl(req, '/broadcasts')); }
     } else {
       const picked = ids(req.body.broadcastIds);
       if (!picked.length) { flash(req, 'Pehle kam se kam ek broadcast chuniye.'); return res.redirect(nextUrl(req, '/broadcasts')); }
@@ -476,12 +472,45 @@ app.post('/bulk/:action', requireLogin, async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
+app.post('/broadcasts/:id/reuse', requireLogin, async (req, res) => {
+  const old = await getBroadcast(req.session.user.id, req.params.id);
+  try {
+    if (!old) throw new Error('Broadcast not found.');
+    const meta = await yt.getBroadcastDetails(old.google_account_id, old.youtube_broadcast_id);
+    await checkDailyLimit(req.session.user, 'CREATE / SCHEDULE');
+    let thumbPath;
+    if (meta.thumbnailUrl) {
+      const response = await fetch(meta.thumbnailUrl);
+      if (response.ok) {
+        thumbPath = path.join('/tmp', `aj-reuse-${crypto.randomBytes(8).toString('hex')}.jpg`);
+        await fs.promises.writeFile(thumbPath, Buffer.from(await response.arrayBuffer()));
+      }
+    }
+    try {
+      const created = await yt.createBroadcast(old.google_account_id, old.channel_id, {
+        ...meta, scheduledStartTime: new Date(Date.now() + 2 * 60 * 1000).toISOString(), thumbnailPath: thumbPath
+      });
+      let streamNote = '';
+      if (old.youtube_stream_id) {
+        try {
+          await yt.bindBroadcast(old.google_account_id, created.id, old.youtube_stream_id);
+          await pool.query('UPDATE broadcasts SET youtube_stream_id=$2,last_synced_at=NOW() WHERE channel_id=$1 AND youtube_broadcast_id=$3', [old.channel_id, old.youtube_stream_id, created.id]);
+        } catch (bindError) { streamNote = ` Stream auto-bind nahi ho saka (${bindError.message}); Edit se reusable stream bind karein.`; }
+      }
+      await logAction(req.session.user.id, old.channel_id, 'CREATE / SCHEDULE', 'success', `Reused metadata from ${old.youtube_broadcast_id}; created ${created.id}`);
+      flash(req, `Purani Live ki settings copy karke nayi Broadcast create ho gayi.${streamNote}`);
+    } finally { if (thumbPath) await fs.promises.unlink(thumbPath).catch(() => {}); }
+  } catch (e) { flash(req, `Reuse failed: ${e.message}`); }
+  res.redirect('/broadcasts');
+});
+
 app.get('/broadcasts/:id/edit', requireLogin, async (req, res) => {
   const b = await getBroadcast(req.session.user.id, req.params.id);
   if (!b) return res.redirect('/broadcasts');
   let streams = [];
   try { streams = (await yt.listStreams(b.google_account_id)).filter(x => x.contentDetails?.isReusable !== false).map(x => ({ id: x.id, title: x.snippet?.title || x.id, status: x.status?.streamStatus || 'unknown' })); } catch (e) { console.warn('[stream list for edit]', e.message); }
-  res.render('edit', { active: 'broadcasts', b, streams });
+  let details = {}; try { details = await yt.getBroadcastDetails(b.google_account_id, b.youtube_broadcast_id); } catch (e) {}
+  res.render('edit', { active: 'broadcasts', b, streams, details });
 });
 app.post('/broadcasts/:id/bind', requireLogin, async (req, res) => {
   const b = await getBroadcast(req.session.user.id, req.params.id);
@@ -502,7 +531,7 @@ app.post('/broadcasts/:id/edit', requireLogin, async (req, res) => {
     const title = String(req.body.title || '').trim().slice(0, 100);
     if (!title) throw new Error('Title chahiye.');
     const description = cleanDesc(req.body.description);
-    await yt.updateBroadcast(b.google_account_id, b.youtube_broadcast_id, { title, description, tags: req.body.tags });
+    await yt.updateBroadcast(b.google_account_id, b.youtube_broadcast_id, { title, description, tags: req.body.tags, privacyStatus: ['public','unlisted','private'].includes(req.body.privacyStatus) ? req.body.privacyStatus : undefined, madeForKids: req.body.madeForKids === 'true' });
     await pool.query('UPDATE broadcasts SET title=$2,description=$3,last_synced_at=NOW() WHERE id=$1', [b.id, title, description]);
     await logAction(req.session.user.id, b.channel_id, 'EDIT DETAILS', 'success', b.youtube_broadcast_id);
     flash(req, 'Broadcast details update ho gaye.');
@@ -521,6 +550,24 @@ app.post('/broadcasts/:id/thumbnail', requireLogin, upload.single('thumbnail'), 
   } catch (e) { if (b) await logAction(req.session.user.id, b.channel_id, 'THUMBNAIL', 'error', e.message); flash(req, `Thumbnail failed: ${e.message}`); }
   finally { if (req.file) fs.promises.unlink(req.file.path).catch(() => {}); }
   res.redirect(nextUrl(req, '/broadcasts'));
+});
+
+app.post('/bulk/thumbnail', requireLogin, upload.single('thumbnail'), async (req, res) => {
+  if (req.body?._csrf !== req.session.csrfToken) { if (req.file) fs.promises.unlink(req.file.path).catch(() => {}); return res.status(403).send('Security token expired. Refresh the page and try again.'); }
+  const selected = ids(req.body.broadcastIds);
+  const failures = [], successes = [];
+  try {
+    if (!req.file) throw new Error('Thumbnail JPG/PNG file chuniye.');
+    // No selected IDs means apply to every currently-live broadcast.
+    const rows = selected.length ? await userBroadcasts(req.session.user.id, 'AND b.id = ANY($2::bigint[])', [selected], 500) : await userBroadcasts(req.session.user.id, `AND b.lifecycle_status IN ${LIVE_STATES}`, [], 500);
+    await mapLimit(rows.filter(b => b.lifecycle_status === 'live' || b.lifecycle_status === 'liveStarting'), 2, async b => {
+      try { await checkDailyLimit(req.session.user, 'THUMBNAIL'); await yt.setThumbnail(b.google_account_id, b.youtube_broadcast_id, req.file.path); successes.push(`${b.channel_title}: updated`); await logAction(req.session.user.id,b.channel_id,'THUMBNAIL','success',b.youtube_broadcast_id); }
+      catch(e) { failures.push(`${b.channel_title}: ${e.message}`); await logAction(req.session.user.id,b.channel_id,'THUMBNAIL','error',e.message); }
+    });
+    req.session.bulkResult = { summary: `Bulk thumbnail — ${successes.length} updated, ${failures.length} failed.`, successes, failures };
+  } catch(e) { flash(req, `Bulk thumbnail failed: ${e.message}`); }
+  finally { if (req.file) fs.promises.unlink(req.file.path).catch(() => {}); }
+  res.redirect('/broadcasts?f=live');
 });
 
 // ---------- history ----------
