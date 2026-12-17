@@ -8,9 +8,11 @@
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
     "db:migrate": "node src/migrate.js",
-    "check": "node --check src/server.js && node --check src/youtube.js && node --check src/db.js"
+    "check": "node --check src/server.js && node --check src/youtube.js && node --check src/db.js && node --check src/security.js && node --check src/migrate.js"
   },
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "dependencies": {
     "connect-pg-simple": "^10.0.0",
     "dotenv": "^16.4.7",

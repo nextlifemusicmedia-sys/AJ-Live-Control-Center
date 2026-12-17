@@ -2,12 +2,7 @@ const { google } = require('googleapis');
 const { pool } = require('./db');
 const { encrypt, decrypt } = require('./security');
 
-const SCOPES = [
-  'https://www.googleapis.com/auth/youtube',
-  'openid',
-  'email',
-  'profile'
-];
+const SCOPES = ['https://www.googleapis.com/auth/youtube', 'openid', 'email', 'profile'];
 
 function oauthClient() {
   return new google.auth.OAuth2(
@@ -43,9 +38,23 @@ async function authForAccount(accountId) {
 async function discoverChannels(accountId) {
   const auth = await authForAccount(accountId);
   const yt = google.youtube({ version: 'v3', auth });
-  const res = await yt.channels.list({ part: ['snippet', 'status'], mine: true, maxResults: 50 });
-  const items = res.data.items || [];
+  const items = []; let channelPageToken;
+  do {
+    const res = await yt.channels.list({ part: ['snippet', 'status'], mine: true, maxResults: 50, pageToken: channelPageToken });
+    items.push(...(res.data.items || [])); channelPageToken = res.data.nextPageToken;
+  } while (channelPageToken && items.length < 200);
+  const owner = await pool.query(`SELECT g.owner_user_id,u.role,u.max_channels FROM google_accounts g JOIN app_users u ON u.id=g.owner_user_id WHERE g.id=$1`, [accountId]);
+  let allowedIds = new Set(items.map(c => c.id));
+  if (owner.rowCount && owner.rows[0].role !== 'admin') {
+    const current = await pool.query(`SELECT c.youtube_channel_id FROM channels c JOIN google_accounts g ON g.id=c.google_account_id WHERE g.owner_user_id=$1`, [owner.rows[0].owner_user_id]);
+    const known = new Set(current.rows.map(r => r.youtube_channel_id));
+    const newOnThisAccount = items.filter(c => !known.has(c.id));
+    const remaining = Math.max(0, Number(owner.rows[0].max_channels) - known.size);
+    const permittedNew = new Set(newOnThisAccount.slice(0, remaining).map(c => c.id));
+    allowedIds = new Set(items.filter(c => known.has(c.id) || permittedNew.has(c.id)).map(c => c.id));
+  }
   for (const c of items) {
+    if (!allowedIds.has(c.id)) continue;
     await pool.query(
       `INSERT INTO channels (google_account_id,youtube_channel_id,title,custom_url,thumbnail_url,is_live_eligible,last_synced_at)
        VALUES ($1,$2,$3,$4,$5,$6,NOW())
@@ -61,8 +70,12 @@ async function discoverChannels(accountId) {
 async function listStreams(accountId) {
   const auth = await authForAccount(accountId);
   const yt = google.youtube({ version: 'v3', auth });
-  const res = await yt.liveStreams.list({ part: ['id','snippet','cdn','status'], mine: true, maxResults: 50 });
-  return res.data.items || [];
+  const items = []; let pageToken;
+  do {
+    const res = await yt.liveStreams.list({ part: ['id','snippet','cdn','status'], mine: true, maxResults: 50, pageToken });
+    items.push(...(res.data.items || [])); pageToken = res.data.nextPageToken;
+  } while (pageToken && items.length < 200);
+  return items;
 }
 async function createBroadcast(accountId, channelId, data) {
   const auth = await authForAccount(accountId);
@@ -79,24 +92,27 @@ async function createBroadcast(accountId, channelId, data) {
   };
   const created = await yt.liveBroadcasts.insert({ part: ['snippet','status','contentDetails'], requestBody: body });
   const broadcast = created.data;
-  if (data.streamId) {
-    await yt.liveBroadcasts.bind({ id: broadcast.id, streamId: data.streamId, part: ['id','snippet','contentDetails','status'] });
-  }
   await pool.query(
     `INSERT INTO broadcasts (channel_id,youtube_broadcast_id,youtube_stream_id,title,description,scheduled_start_time,privacy_status,lifecycle_status,youtube_url,last_synced_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,NOW())
-     ON CONFLICT (channel_id,youtube_broadcast_id) DO UPDATE SET youtube_stream_id=EXCLUDED.youtube_stream_id`,
-    [channelId, broadcast.id, data.streamId || null, data.title, data.description || '',
-     body.snippet.scheduledStartTime, body.status.privacyStatus, broadcast.status?.lifeCycleStatus || 'created',
-     `https://www.youtube.com/watch?v=${broadcast.id}`]
+     VALUES ($1,$2,NULL,$3,$4,$5,$6,$7,$8,NOW())
+     ON CONFLICT (channel_id,youtube_broadcast_id) DO UPDATE SET title=EXCLUDED.title,description=EXCLUDED.description`,
+    [channelId, broadcast.id, data.title, data.description || '', body.snippet.scheduledStartTime,
+     body.status.privacyStatus, broadcast.status?.lifeCycleStatus || 'created', `https://www.youtube.com/watch?v=${broadcast.id}`]
   );
+  if (data.streamId) {
+    await bindBroadcast(accountId, broadcast.id, data.streamId);
+    await pool.query('UPDATE broadcasts SET youtube_stream_id=$2,last_synced_at=NOW() WHERE channel_id=$1 AND youtube_broadcast_id=$3', [channelId, data.streamId, broadcast.id]);
+  }
   return broadcast;
 }
 async function refreshBroadcasts(accountId, channelRow) {
   const auth = await authForAccount(accountId);
   const yt = google.youtube({ version: 'v3', auth });
-  const res = await yt.liveBroadcasts.list({ part: ['id','snippet','status','contentDetails'], mine: true, broadcastType: 'all', maxResults: 50 });
-  const items = (res.data.items || []);
+  const items = []; let pageToken;
+  do {
+    const res = await yt.liveBroadcasts.list({ part: ['id','snippet','status','contentDetails'], mine: true, broadcastType: 'all', maxResults: 50, pageToken });
+    items.push(...(res.data.items || [])); pageToken = res.data.nextPageToken;
+  } while (pageToken && items.length < 200);
   for (const b of items) {
     await pool.query(
       `INSERT INTO broadcasts (channel_id,youtube_broadcast_id,youtube_stream_id,title,description,scheduled_start_time,privacy_status,lifecycle_status,youtube_url,last_synced_at)
@@ -112,6 +128,16 @@ async function refreshBroadcasts(accountId, channelRow) {
   }
   return items;
 }
+async function bindBroadcast(accountId, broadcastId, streamId) {
+  const auth = await authForAccount(accountId);
+  const yt = google.youtube({ version: 'v3', auth });
+  const stream = await yt.liveStreams.list({ part: ['id', 'contentDetails'], id: [streamId] });
+  const selected = stream.data.items?.[0];
+  if (!selected) throw new Error('Selected Live Stream does not belong to this Google account.');
+  if (selected.contentDetails?.isReusable === false) throw new Error('Selected Live Stream is not reusable.');
+  const result = await yt.liveBroadcasts.bind({ id: broadcastId, streamId, part: ['id', 'snippet', 'contentDetails', 'status'] });
+  return result.data;
+}
 async function transitionBroadcast(accountId, broadcastId, status) {
   const auth = await authForAccount(accountId);
   const yt = google.youtube({ version: 'v3', auth });
@@ -121,7 +147,7 @@ async function transitionBroadcast(accountId, broadcastId, status) {
     if (!streamId) throw new Error('इस Broadcast के साथ कोई Stream bind नहीं है।');
     const s = await yt.liveStreams.list({ part: ['id','status'], id: [streamId] });
     const streamStatus = s.data.items?.[0]?.status?.streamStatus;
-    if (streamStatus !== 'active') throw new Error(`FMpack की Stream अभी active नहीं है (status: ${streamStatus || 'unknown'}). पहले FMpack से वीडियो भेजें।`);
+    if (streamStatus !== 'active') throw new Error(`YouTube Live Stream अभी active नहीं है (status: ${streamStatus || 'unknown'}). पहले अपने external encoder से वीडियो भेजें।`);
   }
   const result = await yt.liveBroadcasts.transition({ id: broadcastId, broadcastStatus: status, part: ['id','snippet','status'] });
   return result.data;
@@ -155,4 +181,4 @@ async function setThumbnail(accountId, broadcastId, filePath) {
   const result = await yt.thumbnails.set({ videoId: broadcastId, media: { body: require('fs').createReadStream(filePath) } });
   return result.data;
 }
-module.exports = { oauthClient, SCOPES, saveTokens, authForAccount, discoverChannels, listStreams, createBroadcast, refreshBroadcasts, transitionBroadcast, updateBroadcast, setThumbnail };
+module.exports = { oauthClient, SCOPES, saveTokens, authForAccount, discoverChannels, listStreams, createBroadcast, refreshBroadcasts, bindBroadcast, transitionBroadcast, updateBroadcast, setThumbnail };

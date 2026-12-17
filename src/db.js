@@ -7,16 +7,32 @@ const pool = new Pool({
   idleTimeoutMillis: 30000,
   connectionTimeoutMillis: 10000
 });
-
-pool.on('error', (err) => console.error('[db] idle client error:', err.message));
+pool.on('error', err => console.error('[db] idle client error:', err.message));
 
 async function migrate() {
   await pool.query(`
     CREATE TABLE IF NOT EXISTS app_users (
       id BIGSERIAL PRIMARY KEY,
       username TEXT UNIQUE NOT NULL,
+      password_hash TEXT,
+      role TEXT NOT NULL DEFAULT 'user',
+      is_active BOOLEAN NOT NULL DEFAULT TRUE,
+      max_channels INTEGER NOT NULL DEFAULT 10,
+      daily_create_limit INTEGER NOT NULL DEFAULT 20,
+      daily_start_limit INTEGER NOT NULL DEFAULT 50,
+      daily_end_limit INTEGER NOT NULL DEFAULT 50,
+      daily_thumbnail_limit INTEGER NOT NULL DEFAULT 20,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+    ALTER TABLE app_users ADD COLUMN IF NOT EXISTS password_hash TEXT;
+    ALTER TABLE app_users ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'user';
+    ALTER TABLE app_users ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE;
+    ALTER TABLE app_users ADD COLUMN IF NOT EXISTS max_channels INTEGER NOT NULL DEFAULT 10;
+    ALTER TABLE app_users ADD COLUMN IF NOT EXISTS daily_create_limit INTEGER NOT NULL DEFAULT 20;
+    ALTER TABLE app_users ADD COLUMN IF NOT EXISTS daily_start_limit INTEGER NOT NULL DEFAULT 50;
+    ALTER TABLE app_users ADD COLUMN IF NOT EXISTS daily_end_limit INTEGER NOT NULL DEFAULT 50;
+    ALTER TABLE app_users ADD COLUMN IF NOT EXISTS daily_thumbnail_limit INTEGER NOT NULL DEFAULT 20;
+
     CREATE TABLE IF NOT EXISTS google_accounts (
       id BIGSERIAL PRIMARY KEY,
       google_email TEXT NOT NULL,
@@ -29,6 +45,8 @@ async function migrate() {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       UNIQUE(google_email)
     );
+    ALTER TABLE google_accounts ADD COLUMN IF NOT EXISTS owner_user_id BIGINT REFERENCES app_users(id) ON DELETE CASCADE;
+
     CREATE TABLE IF NOT EXISTS channels (
       id BIGSERIAL PRIMARY KEY,
       google_account_id BIGINT NOT NULL REFERENCES google_accounts(id) ON DELETE CASCADE,
@@ -64,9 +82,10 @@ async function migrate() {
       message TEXT,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+    ALTER TABLE activity_logs ADD COLUMN IF NOT EXISTS user_id BIGINT REFERENCES app_users(id) ON DELETE SET NULL;
     CREATE INDEX IF NOT EXISTS idx_broadcasts_channel ON broadcasts(channel_id);
     CREATE INDEX IF NOT EXISTS idx_activity_created ON activity_logs(created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_activity_user_action ON activity_logs(user_id, action, created_at DESC);
   `);
 }
-
 module.exports = { pool, migrate };
