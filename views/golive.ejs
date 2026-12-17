@@ -1,0 +1,40 @@
+<%- include('partials/head', {title:'Go Live'}) %>
+<%- include('partials/nav', {active:'golive'}) %>
+<div class="pagehead"><div><p class="eyebrow">New broadcast</p><h1>Go Live — Create / Schedule</h1><p class="sub">Channels chuniye, title–description daaliye; ek saath sabhi par broadcast ban jayega.</p></div></div>
+<% if(user.role!=='admin'){ %><p class="muted"><b>Aaj ki Create limit:</b> <%= used %> / <%= user.daily_create_limit %> use hui, <%= Math.max(0, user.daily_create_limit-used) %> bachi.</p><% } %>
+<% if(!channels.length){ %><div class="empty">Pehle ek Google / YouTube account jodein. <a href="/auth/google">Channel jodein</a></div><% } else { %>
+<form method="post" action="/golive" id="golive">
+  <div class="selbar"><label class="check"><input type="checkbox" data-selectall="#golive input[name=channelIds]"> Sabhi channels chunein</label><span class="muted"><%= channels.length %> channel(s)</span></div>
+
+  <div class="panelbar">
+    <button type="button" class="ghost" data-panel="p_title">Common title</button>
+    <button type="button" class="ghost" data-panel="p_desc">Common description</button>
+    <button type="button" class="ghost" data-panel="p_when">Visibility / Schedule</button>
+  </div>
+  <div class="panelbox" id="p_title"><input type="text" id="c_title" name="title" maxlength="100" placeholder="Sabhi live ka title (max 100)"></div>
+  <div class="panelbox" id="p_desc"><textarea id="c_desc" name="description" rows="5" placeholder="Sabhi live ka description"></textarea><div class="counter" id="c_count">0 / 5000 bytes</div></div>
+  <div class="panelbox open" id="p_when">
+    <div class="form">
+      <div class="twofields">
+        <label>Start time<input type="datetime-local" id="when" required></label>
+        <label>Visibility<select name="privacyStatus"><option value="public">public</option><option value="unlisted">unlisted</option><option value="private">private</option></select></label>
+      </div>
+      <div class="actions"><button type="button" class="ghost sm" id="nowbtn">Abhi (+3 min)</button><button type="button" class="ghost sm" data-plus="30">+30 min</button><button type="button" class="ghost sm" data-plus="60">+1 ghanta</button><button type="button" class="ghost sm" data-plus="1440">Kal isi samay</button></div>
+      <label>Category ID <small>(10 = Music)</small><input name="categoryId" value="10" maxlength="3"></label>
+      <% if(streams && streams.length){ %><label>Existing YouTube Live Stream <small>(sirf ek channel chunne par bind hoga)</small><select name="streamId"><option value="">Abhi bind na karein (baad mein Edit se)</option><% streams.forEach(function(s){ %><option value="<%= s.id %>"><%= s.title %> · <%= s.status %></option><% }) %></select></label><% } %>
+    </div>
+  </div>
+  <input type="hidden" name="scheduledStartTime" id="scheduledISO"><input type="hidden" name="timezoneOffsetMinutes" id="tzoff">
+
+  <% channels.forEach(function(c){ %>
+  <fieldset class="chfield"><legend><label class="check"><input type="checkbox" name="channelIds" value="<%= c.id %>" <%= preselect.indexOf(String(c.id))>=0 ? 'checked' : '' %>> <%= c.title %></label></legend>
+    <span class="muted"><%= c.google_email %></span>
+    <div style="margin-top:8px"><button type="button" class="ghost sm" data-more="more_<%= c.id %>">Is channel ke liye alag title / description</button></div>
+    <div class="more" id="more_<%= c.id %>"><input name="title_<%= c.id %>" maxlength="100" placeholder="Title (khali = common title)"><textarea name="desc_<%= c.id %>" rows="3" placeholder="Description (khali = common description)"></textarea></div>
+  </fieldset>
+  <% }) %>
+  <div class="actions" style="margin:16px 0 8px"><button type="submit" class="btn" style="min-width:220px">Create Broadcast</button><a class="btn ghost" href="/broadcasts">Broadcasts dekhein</a></div>
+  <p class="hint">Broadcast banne ke baad har channel ka <b>reusable YouTube Live Stream</b> Edit page se bind karein. Start tabhi hoga jab encoder se stream 'active' ho.</p>
+</form>
+<% } %>
+<%- include('partials/foot') %>

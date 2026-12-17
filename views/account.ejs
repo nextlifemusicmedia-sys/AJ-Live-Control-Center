@@ -1,0 +1,9 @@
+<%- include('partials/head', {title:'Account'}) %>
+<%- include('partials/nav', {active:'account'}) %>
+<div class="pagehead"><div><p class="eyebrow">Settings</p><h1>Account</h1><p class="sub"><%= user.username %> · <%= user.role %></p></div></div>
+<div class="stack">
+<div class="card"><h3>Password badlein</h3><form method="post" action="/account/password" class="form"><input type="hidden" name="_next" value="/account"><label>Current password<input type="password" name="currentPassword" required autocomplete="current-password"></label><label>New password (10+ akshar)<input type="password" name="newPassword" minlength="10" required autocomplete="new-password"></label><div><button type="submit">Update password</button></div></form></div>
+<% if(user.role!=='admin'){ %><div class="card" style="border-color:rgba(255,73,97,.35)"><h3>AJ Live account delete karein</h3><p class="muted">Aapka login, Google authorizations aur local channel/broadcast records hat jayenge. YouTube par videos delete nahi hote.</p>
+<form method="post" action="/account/delete" class="form" data-confirm="Account hamesha ke liye delete karein?"><label>Confirm karne ke liye DELETE likhein<input name="confirm" required placeholder="DELETE"></label><div><button class="danger" type="submit">Delete my account</button></div></form></div><% } %>
+</div>
+<%- include('partials/foot') %>

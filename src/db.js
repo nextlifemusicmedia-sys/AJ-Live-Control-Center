@@ -32,6 +32,22 @@ async function migrate() {
     ALTER TABLE app_users ADD COLUMN IF NOT EXISTS daily_start_limit INTEGER NOT NULL DEFAULT 50;
     ALTER TABLE app_users ADD COLUMN IF NOT EXISTS daily_end_limit INTEGER NOT NULL DEFAULT 50;
     ALTER TABLE app_users ADD COLUMN IF NOT EXISTS daily_thumbnail_limit INTEGER NOT NULL DEFAULT 20;
+    ALTER TABLE app_users ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ;
+
+    CREATE TABLE IF NOT EXISTS access_codes (
+      id BIGSERIAL PRIMARY KEY,
+      code TEXT UNIQUE NOT NULL,
+      days INTEGER NOT NULL DEFAULT 30,
+      note TEXT,
+      max_channels INTEGER NOT NULL DEFAULT 10,
+      daily_create_limit INTEGER NOT NULL DEFAULT 20,
+      daily_start_limit INTEGER NOT NULL DEFAULT 50,
+      daily_end_limit INTEGER NOT NULL DEFAULT 50,
+      daily_thumbnail_limit INTEGER NOT NULL DEFAULT 20,
+      used_by BIGINT REFERENCES app_users(id) ON DELETE SET NULL,
+      used_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
 
     CREATE TABLE IF NOT EXISTS google_accounts (
       id BIGSERIAL PRIMARY KEY,

@@ -1,0 +1,8 @@
+<%- include('partials/head', {title:'History'}) %>
+<%- include('partials/nav', {active:'history'}) %>
+<div class="pagehead"><div><p class="eyebrow">Audit trail</p><h1>History</h1><p class="sub">Aapke aakhri 100 actions.</p></div></div>
+<% if(!logs.length){ %><div class="empty">Abhi tak koi action nahin hua.</div><% } else { %>
+<div class="card" style="padding:0"><div class="tablewrap"><table><thead><tr><th>Time</th><th>Channel</th><th>Action</th><th>Result</th><th>Details</th></tr></thead><tbody>
+<% logs.forEach(function(l){ %><tr><td><time class="lt" datetime="<%= new Date(l.created_at).toISOString() %>"></time></td><td><%= l.channel_title||'—' %></td><td><%= l.action %></td><td><span class="pill <%= l.status==='success'?'ok':'bad' %>"><%= l.status %></span></td><td class="wrap"><%= l.message||'' %></td></tr><% }) %>
+</tbody></table></div></div><% } %>
+<%- include('partials/foot') %>

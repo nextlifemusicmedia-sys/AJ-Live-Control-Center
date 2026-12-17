@@ -1,0 +1,6 @@
+<%- include('partials/head', {title:'Join'}) %>
+<main class="login-shell"><div class="logo">AJ <span>LIVE</span></div><p style="color:#a1a1ad">Access code se judein aur apna username/password set karein.</p>
+<% if(error){ %><div class="alert error"><%= error %></div><% } %>
+<form method="post" action="/join"><input name="code" placeholder="Access code" autocomplete="off" required style="text-transform:uppercase;letter-spacing:.12em"><input name="username" placeholder="Username (3-40: a-z 0-9 . _ -)" autocomplete="username" required><input type="password" name="password" placeholder="Password (kam se kam 10 akshar)" autocomplete="new-password" minlength="10" required><button type="submit">Judein</button></form>
+<a class="join" href="/login">Login par jaayein</a></main>
+<%- include('partials/foot-min') %>

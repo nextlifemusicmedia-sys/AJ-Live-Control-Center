@@ -1,0 +1,16 @@
+<%- include('partials/head', {title:'Channels'}) %>
+<%- include('partials/nav', {active:'channels'}) %>
+<div class="pagehead"><div><p class="eyebrow">Connections</p><h1>Channels</h1><p class="sub">Google accounts aur unke YouTube channels.</p></div><a class="btn" href="/auth/google">＋ Connect Google / YouTube</a></div>
+<div class="stack">
+<div class="card"><h3>Google accounts</h3>
+<% if(!accounts.length){ %><p class="muted">Abhi koi Google account connected nahin hai.</p><% } %>
+<% accounts.forEach(function(a){ %><div class="row"><span><b><%= a.google_email %></b><br><span class="muted">Connected identity</span></span><div class="actions">
+<form method="post" action="/accounts/<%= a.id %>/refresh"><input type="hidden" name="_next" value="/channels"><button class="ghost sm" type="submit">Refresh channels</button></form>
+<form method="post" action="/accounts/<%= a.id %>/disconnect" data-confirm="Is Google account ko disconnect karein aur uske AJ Live records delete karein? YouTube par videos waise hi rahenge."><input type="hidden" name="_next" value="/channels"><button class="danger sm" type="submit">Disconnect</button></form></div></div><% }) %></div>
+<% if(channels.length){ %><div class="channels"><% channels.forEach(function(c){ %>
+<article class="card channel"><div class="channeltop"><div class="avatar"><% if(c.thumbnail_url){ %><img src="<%= c.thumbnail_url %>" alt="" referrerpolicy="no-referrer"><% } else { %><%= c.title.slice(0,1).toUpperCase() %><% } %></div><div class="grow"><h3><%= c.title %></h3><small class="muted"><%= c.google_email %></small></div><span class="pill ok">Connected</span></div>
+<div class="actions"><a class="btn sm" href="/golive?ch=<%= c.id %>">Go Live</a>
+<form method="post" action="/channels/<%= c.id %>/sync"><input type="hidden" name="_next" value="/channels"><button class="ghost sm" type="submit">Sync broadcasts</button></form></div></article>
+<% }) %></div><% } %>
+</div>
+<%- include('partials/foot') %>

@@ -1,0 +1,33 @@
+<%- include('partials/head', {title:'Home'}) %>
+<% const lim = {c:user.daily_create_limit, s:user.daily_start_limit, e:user.daily_end_limit, t:user.daily_thumbnail_limit}; %>
+<% function meter(used, max){ const pct = max>0 ? Math.min(100, Math.round(used*100/max)) : 100; return '<div class="meter"><i class="'+(pct>=100?'full':'')+'" style="width:'+pct+'%"></i></div>'; } %>
+<%- include('partials/nav', {active:'home'}) %>
+<div class="dash">
+  <div class="pagehead"><div><p class="eyebrow">YouTube Live Operations</p><h1>AJ Live</h1><p class="sub">Saare YouTube channels ki live streams ek hi jagah se manage karein.</p></div><a class="btn ghost" href="/auth/google">＋ Channel jodein</a></div>
+  <div class="ctarow">
+    <a class="cta" href="/golive">Go Live — Create / Schedule<small>ek ya kai channels par ek saath</small></a>
+    <form method="post" action="/bulk/start-all" data-confirm="Sabhi ready broadcasts START karein? Har broadcast ki linked YouTube stream 'active' honi chahiye."><input type="hidden" name="_next" value="/broadcasts"><button class="cta green" type="submit">▶ Start All<small><%= startable %> ready</small></button></form>
+    <form method="post" action="/bulk/end-all" data-confirm="Abhi chal rahe sabhi live broadcasts END karein? External encoder band nahi hoga."><input type="hidden" name="_next" value="/broadcasts"><button class="cta stop" type="submit">■ Stop All<small><%= counts.live||0 %> live</small></button></form>
+  </div>
+  <div class="stats">
+    <div class="card stat"><b><%= channels.length %></b><span>Connected Channels</span></div>
+    <div class="card stat"><b><%= counts.live||0 %></b><span>Live Now</span></div>
+    <div class="card stat"><b><%= upcomingCount %></b><span>Upcoming</span></div>
+    <div class="card stat"><b><%= accounts.length %></b><span>Google Accounts</span></div>
+  </div>
+  <% if(user.role!=='admin'){ %><div class="card"><h3>Aaj ki limit</h3><div class="quota">
+    <div><b>Create</b> <span class="muted"><%= usage['CREATE / SCHEDULE']||0 %> / <%= lim.c %></span><%- meter(usage['CREATE / SCHEDULE']||0, lim.c) %></div>
+    <div><b>Start</b> <span class="muted"><%= usage['START LIVE']||0 %> / <%= lim.s %></span><%- meter(usage['START LIVE']||0, lim.s) %></div>
+    <div><b>End</b> <span class="muted"><%= usage['END LIVE']||0 %> / <%= lim.e %></span><%- meter(usage['END LIVE']||0, lim.e) %></div>
+    <div><b>Thumbnail</b> <span class="muted"><%= usage['THUMBNAIL']||0 %> / <%= lim.t %></span><%- meter(usage['THUMBNAIL']||0, lim.t) %></div>
+  </div><% if(user.expires_at){ %><p class="muted" style="margin:12px 0 0">Access khatam hone mein: <b><%= Math.max(0, Math.ceil((new Date(user.expires_at)-Date.now())/86400000)) %> din</b></p><% } %></div><% } %>
+  <div class="card"><h3>Connected channels</h3>
+    <% if(!channels.length){ %><p class="muted">Abhi koi channel nahin juda. <a href="/auth/google">Channel jodein</a></p><% } %>
+    <% channels.forEach(function(c){ %><div class="row"><span><%= c.title %><br><span class="muted"><%= c.google_email %></span></span><a class="btn sm" href="/golive?ch=<%= c.id %>">Go Live</a></div><% }) %>
+    <p class="muted"><a href="/channels">Manage channels</a></p></div>
+  <div class="card"><h3>Recent activity</h3>
+    <% if(!logs.length){ %><p class="muted">Abhi tak koi action nahin hua.</p><% } %>
+    <% logs.forEach(function(l){ %><div class="row"><span><%= l.action %> <span class="muted">· <%= l.channel_title||'—' %> · <time class="lt" datetime="<%= new Date(l.created_at).toISOString() %>"></time></span><% if(l.status==='error' && l.message){ %><br><span class="uerr"><%= l.message %></span><% } %></span><span class="pill <%= l.status==='success'?'ok':'bad' %>"><%= l.status %></span></div><% }) %>
+    <p class="muted"><a href="/history">Poori history</a></p></div>
+</div>
+<%- include('partials/foot') %>

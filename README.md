@@ -1,6 +1,30 @@
 # AJ Live Control Center
 
-A Render + Neon web prototype for managing YouTube Live broadcasts across multiple authorized YouTube channels. The app controls YouTube broadcast resources only. It does **not** encode, ingest, relay, or host live video. Users may use OBS, FFmpeg, a hardware encoder, or another external tool independently.
+Multi-channel YouTube Live manager (Render + Neon). **v3 UI**: poora interface AJ Uploader ki black-red glass theme mein bana hai, aur AJ Uploader jaisa access system (codes, meyaad, daily limits) jodd diya gaya hai. YouTube/OAuth/encryption wala backend logic pehle jaisa hi hai.
+
+## Pages
+| Page | Kaam |
+|---|---|
+| `/` Home | Stats, **Start All / Stop All**, aaj ki limit, connected channels, recent activity |
+| `/golive` | Ek ya kai channels par Create / Schedule. Common title / description / schedule + har channel ke liye alag title/description |
+| `/broadcasts` | Filters (All / Live / Upcoming / Ended), Start All, Stop All, selected Start/End, per-row controls, "Sync from YouTube" |
+| `/broadcasts/:id/edit` | Title, description, tags, reusable stream bind, thumbnail |
+| `/channels` | Google accounts + channels, refresh, sync, disconnect |
+| `/history` | Aakhri 100 actions |
+| `/admin` | Access codes, users, meyaad (+30 din / badhao / ghatao), limits, band/activate, user delete |
+| `/join` | Access code se naya user judta hai |
+| `/account` | Password change, account delete |
+
+## Start All / Stop All
+* **Start All** sirf wahi broadcasts start karta hai jo `created/ready/testing` mein hain, agle **24 ghante** ke andar schedule hain aur jinme reusable stream **bound** hai. Bina bind wale "skipped" dikhte hain.
+* **Stop All** abhi `live` sabhi broadcasts ko end karta hai (encoder band nahi hota).
+* Start tabhi hota hai jab YouTube us stream ko `active` dikhaye (encoder se video aa raha ho).
+* Daily Start/End limit ka dhyan rakha jata hai; limit se zyada wale failures mein dikhte hain.
+
+## Admin access (AJ Uploader jaisa)
+* Code banao: meyaad (30/60/90/180/365/permanent ya custom din) + max channels + daily create/start/end/thumbnail limits.
+* User `/join` par code daalkar judta hai. Meyaad khatam hone par login band ho jata hai; admin din badha/ghata sakta hai.
+* Daily limit ka din raat 12 baje (default `Asia/Kolkata`, env `LIMIT_TZ`) badalta hai.
 
 ## Prototype capabilities
 

@@ -1,0 +1,7 @@
+<% const items=[['home','/','Home'],['golive','/golive','Go Live'],['broadcasts','/broadcasts','Broadcasts'],['channels','/channels','Channels'],['history','/history','History']]; if(user && user.role==='admin') items.push(['admin','/admin','Admin']); %>
+<div id="mtnav"><a class="brand" href="/">AJ <span>LIVE</span> <i></i></a><% items.forEach(function(it){ %><a href="<%= it[1] %>"<%- active===it[0] ? ' class="on"' : '' %>><%= it[2] %></a><% }) %><form method="post" action="/logout" style="margin-left:auto"><button type="submit">Logout</button></form></div>
+<% if(notice){ %><div class="alert<%= /fail|error|could not|not found|limit|incorrect|denied/i.test(notice) ? ' error' : '' %>"><%= notice %></div><% } %>
+<% if(bulkResult){ %><div class="card resultcard" style="margin:0 0 18px"><h3><%= bulkResult.summary %></h3>
+<% if(bulkResult.successes && bulkResult.successes.length){ %><ul><% bulkResult.successes.forEach(function(x){ %><li><span class="pill ok">OK</span><span><%= x %></span></li><% }) %></ul><% } %>
+<% if(bulkResult.skipped && bulkResult.skipped.length){ %><ul><% bulkResult.skipped.forEach(function(x){ %><li><span class="pill warn">SKIP</span><span><%= x %></span></li><% }) %></ul><% } %>
+<% if(bulkResult.failures && bulkResult.failures.length){ %><ul><% bulkResult.failures.forEach(function(x){ %><li><span class="pill bad">FAIL</span><span><%= x %></span></li><% }) %></ul><% } %></div><% } %>

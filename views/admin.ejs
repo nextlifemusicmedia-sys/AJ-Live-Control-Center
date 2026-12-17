@@ -1,0 +1,42 @@
+<%- include('partials/head', {title:'Admin'}) %>
+<%- include('partials/nav', {active:'admin'}) %>
+<div class="pagehead"><div><p class="eyebrow">System administration</p><h1>Admin</h1><p class="sub">Access codes, users, meyaad (expiry) aur daily limits.</p></div></div>
+<% if(newCode){ %><div class="newcode">Naya code: <b><%= newCode %></b><br><small class="muted">Ise copy karke user ko dein. User <code class="c"><%= baseUrl %>/join</code> par jaakar judega.</small></div><% } %>
+<div class="stack">
+<div class="card"><h3>Naya access code banao</h3><p class="muted">User code se judta hai; yahan set kiya meyaad aur limits uske account par lagte hain.</p>
+<form method="post" action="/admin/codes" class="form"><input type="hidden" name="_next" value="/admin">
+<div class="twofields"><label>Meyaad<select name="days"><option value="30">30 din</option><option value="60">2 mahine (60)</option><option value="90">3 mahine (90)</option><option value="180">6 mahine (180)</option><option value="365">1 saal (365)</option><option value="0">Permanent</option></select></label><label>Ya apne din<input name="custom" type="number" min="1" max="3650" placeholder="jaise 45"></label></div>
+<div class="twofields"><label>Max channels<input type="number" name="max_channels" value="10" min="0" max="10000"></label><label>Daily create<input type="number" name="daily_create_limit" value="20" min="0" max="10000"></label></div>
+<div class="twofields"><label>Daily start<input type="number" name="daily_start_limit" value="50" min="0" max="10000"></label><label>Daily end<input type="number" name="daily_end_limit" value="50" min="0" max="10000"></label></div>
+<div class="twofields"><label>Daily thumbnails<input type="number" name="daily_thumbnail_limit" value="20" min="0" max="10000"></label><label>Note (kiske liye)<input name="note" maxlength="100"></label></div>
+<div><button type="submit">Code banao</button></div></form></div>
+
+<div class="card"><h3>Codes</h3>
+<% if(!codes.length){ %><p class="muted">Abhi koi code nahin.</p><% } %>
+<% codes.forEach(function(c){ %><div class="row"><span><code class="c"><%= c.code %></code> <span class="muted">· <%= c.days==0 ? 'Permanent' : c.days+' din' %> · <%= c.max_channels %> channels · C/S/E/T <%= c.daily_create_limit %>/<%= c.daily_start_limit %>/<%= c.daily_end_limit %>/<%= c.daily_thumbnail_limit %> <%= c.note ? '· '+c.note : '' %></span><br><span class="muted"><%= c.username ? 'Use hua: '+c.username : 'Abhi use nahi hua' %></span></span>
+<form method="post" action="/admin/codes/<%= c.id %>/delete" data-confirm="<%= c.username ? 'Is code ka record hat jayega, user rahega. Pakka?' : 'Ye code pakka hat jayega. Pakka?' %>"><input type="hidden" name="_next" value="/admin"><button class="danger sm" type="submit">Delete</button></form></div><% }) %></div>
+
+<div class="card"><h3>Seedha user banao</h3><p class="muted">Code ke bina, temporary password ke saath.</p>
+<form method="post" action="/admin/users" class="form"><input type="hidden" name="_next" value="/admin">
+<div class="twofields"><label>Username<input name="username" required minlength="3" maxlength="40"></label><label>Temporary password<input name="password" type="password" required minlength="10"></label></div>
+<div class="twofields"><label>Meyaad (din, 0 = permanent)<input type="number" name="days" value="30" min="0" max="3650"></label><label>Max channels<input type="number" name="max_channels" value="10" min="0"></label></div>
+<div class="twofields"><label>Daily create<input type="number" name="daily_create_limit" value="20" min="0"></label><label>Daily start<input type="number" name="daily_start_limit" value="50" min="0"></label></div>
+<div class="twofields"><label>Daily end<input type="number" name="daily_end_limit" value="50" min="0"></label><label>Daily thumbnails<input type="number" name="daily_thumbnail_limit" value="20" min="0"></label></div>
+<div><button type="submit">＋ User banao</button></div></form></div>
+
+<div><h3 style="margin:6px 0 0">Users</h3>
+<% users.forEach(function(u){ const left = u.expires_at ? Math.ceil((new Date(u.expires_at)-Date.now())/86400000) : null; %>
+<div class="card userrow"><div class="top"><div><b><%= u.username %></b> <span class="muted">· <%= u.role %></span><br>
+<span class="muted">Channels: <%= u.channel_count %> / <%= u.role==='admin' ? 'unlimited' : u.max_channels %> · Aaj C/S/E/T: <%= u.creates_today %>/<%= u.starts_today %>/<%= u.ends_today %>/<%= u.thumbnails_today %></span><br>
+<span class="muted">Meyaad: <% if(u.role==='admin' || left===null){ %>hamesha<% } else if(left>0){ %><%= left %> din bache<% } else { %><span style="color:#ff7184">khatam</span><% } %></span></div>
+<span class="pill <%= u.is_active && (u.role==='admin' || left===null || left>0) ? 'ok' : 'bad' %>"><%= !u.is_active ? 'Suspended' : (u.role!=='admin' && left!==null && left<=0 ? 'Expired' : 'Active') %></span></div>
+<% if(u.role!=='admin'){ %><div class="forms">
+<form method="post" action="/admin/users/<%= u.id %>/extend"><input type="hidden" name="_next" value="/admin"><input type="hidden" name="days" value="30"><button class="ghost sm" type="submit">+30 din</button></form>
+<form method="post" action="/admin/users/<%= u.id %>/shift"><input type="hidden" name="_next" value="/admin"><input name="days" type="number" min="1" max="3650" placeholder="din" required><button class="ghost sm" name="op" value="add" type="submit">Badhao</button><button class="ghost sm" name="op" value="sub" type="submit">Ghatao</button></form>
+<form method="post" action="/admin/users/<%= u.id %>/limits" class="limits"><input type="hidden" name="_next" value="/admin"><input title="Max channels" name="max_channels" type="number" value="<%= u.max_channels %>"><input title="Daily create" name="daily_create_limit" type="number" value="<%= u.daily_create_limit %>"><input title="Daily start" name="daily_start_limit" type="number" value="<%= u.daily_start_limit %>"><input title="Daily end" name="daily_end_limit" type="number" value="<%= u.daily_end_limit %>"><input title="Daily thumbnails" name="daily_thumbnail_limit" type="number" value="<%= u.daily_thumbnail_limit %>"><button class="ghost sm" type="submit">Limits save</button></form>
+<form method="post" action="/admin/users/<%= u.id %>/status"><input type="hidden" name="_next" value="/admin"><input type="hidden" name="active" value="<%= u.is_active?'false':'true' %>"><button class="<%= u.is_active?'danger':'green' %> sm" type="submit"><%= u.is_active?'Band karo':'Activate' %></button></form>
+<form method="post" action="/admin/users/<%= u.id %>/delete" data-confirm="Pakka hatana hai? Is user ka account, uske Google connections, channels aur broadcast records hamesha ke liye hat jayenge. YouTube par kuch delete nahi hoga."><input type="hidden" name="_next" value="/admin"><button class="danger sm" type="submit">User hatao</button></form></div>
+<p class="hint">Limits ka order: channels / create / start / end / thumbnails</p><% } %></div>
+<% }) %></div>
+</div>
+<%- include('partials/foot') %>
