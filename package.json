@@ -1,0 +1,26 @@
+{
+  "name": "aj-live-control-center",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Multi-channel YouTube Live Control Center for Render + Neon",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "db:migrate": "node src/migrate.js",
+    "check": "node --check src/server.js && node --check src/youtube.js && node --check src/db.js"
+  },
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "connect-pg-simple": "^10.0.0",
+    "dotenv": "^16.4.7",
+    "ejs": "^3.1.10",
+    "express": "^4.21.2",
+    "express-rate-limit": "^7.5.0",
+    "express-session": "^1.18.1",
+    "googleapis": "^144.0.0",
+    "helmet": "^8.0.0",
+    "multer": "^1.4.5-lts.1",
+    "pg": "^8.13.1"
+  }
+}
