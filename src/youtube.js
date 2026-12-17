@@ -2,7 +2,12 @@ const { google } = require('googleapis');
 const { pool } = require('./db');
 const { encrypt, decrypt } = require('./security');
 
-const SCOPES = ['https://www.googleapis.com/auth/youtube'];
+const SCOPES = [
+  'https://www.googleapis.com/auth/youtube',
+  'openid',
+  'email',
+  'profile'
+];
 
 function oauthClient() {
   return new google.auth.OAuth2(
