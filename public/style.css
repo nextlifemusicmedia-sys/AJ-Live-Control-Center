@@ -133,3 +133,24 @@ code.c{padding:3px 8px;border-radius:8px;background:rgba(255,255,255,.07);letter
 
 /* Default key box (Bind section) */
 .defbox{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:12px 14px;margin:10px 0 0;border-radius:14px;background:rgba(57,217,138,.08);border:1px solid rgba(57,217,138,.28)}
+
+/* Thumbnail Studio (broadcasts) */
+.thumbstudio{margin:4px 0 16px;padding:18px;border-radius:18px;background:linear-gradient(135deg,rgba(255,48,72,.09),rgba(255,255,255,.03));border:1px solid rgba(255,48,72,.22)}
+.ts-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.ts-head h3{margin:0}.ts-head p{margin:4px 0 0}
+.ts-body{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:18px;align-items:stretch}
+@media(max-width:760px){.ts-body{grid-template-columns:1fr}}
+.dropzone{display:flex;align-items:center;justify-content:center;min-height:190px;padding:16px;border:2px dashed rgba(255,255,255,.22);border-radius:16px;background:rgba(9,10,15,.55);cursor:pointer;transition:.2s;text-align:center}
+.dropzone:hover,.dropzone.over{border-color:#ff4057;background:rgba(255,48,72,.08)}
+.dropzone.has{border-style:solid;border-color:rgba(57,217,138,.45)}
+.dz-empty{display:grid;gap:5px;justify-items:center;color:#d6d6de}
+.dz-empty .dz-ico{width:46px;height:46px;border-radius:50%;display:grid;place-items:center;font-size:22px;background:rgba(255,48,72,.16);color:#ff6a7d}
+.dz-empty small{color:var(--muted)}
+.dz-prev{display:grid;grid-template-columns:minmax(0,230px) 1fr;gap:16px;align-items:center;width:100%;text-align:left}
+.dz-prev[hidden],.dz-empty[hidden]{display:none}
+.dz-prev img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:12px;border:1px solid var(--line);background:#000}
+.dz-meta{display:grid;gap:6px;min-width:0}.dz-meta b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dz-meta span{color:var(--muted);font-size:13px}
+@media(max-width:560px){.dz-prev{grid-template-columns:1fr}}
+.ts-actions{display:flex;flex-direction:column;justify-content:center;gap:10px}
+.ts-actions button{width:100%}.ts-actions button[disabled]{opacity:.45;cursor:not-allowed}
+.ts-actions button[hidden]{display:none}

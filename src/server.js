@@ -425,22 +425,28 @@ app.post('/channels/:id/sync', requireLogin, async (req, res) => {
 // Page open karne par har channel zyada se zyada 5 minute mein ek baar auto-sync hota hai.
 const SYNC_GAP_MS = 15 * 1000;
 const lastAutoSync = new Map();
+const lastSyncError = new Map();
 async function autoSync(uid) {
   const channelsToRefresh = await userChannels(uid);
-  await mapLimit(channelsToRefresh.filter(ch => Date.now() - (lastAutoSync.get(ch.id) || 0) >= SYNC_GAP_MS), 3, async ch => { try { await yt.refreshBroadcasts(ch.google_account_id, ch); lastAutoSync.set(ch.id, Date.now()); } catch (e) { console.warn('[auto broadcast refresh]', ch.title, e.message); } });
+  await mapLimit(channelsToRefresh.filter(ch => Date.now() - (lastAutoSync.get(ch.id) || 0) >= SYNC_GAP_MS), 3, async ch => {
+    try { await yt.refreshBroadcasts(ch.google_account_id, ch); lastAutoSync.set(ch.id, Date.now()); lastSyncError.delete(ch.id); }
+    catch (e) { console.warn('[auto broadcast refresh]', ch.title, e.message); lastSyncError.set(ch.id, e.message); }
+  });
+  // Jin channels ka sync fail hua unka karan page par dikhane ke liye.
+  return channelsToRefresh.filter(ch => lastSyncError.has(ch.id)).map(ch => `${ch.title}: ${lastSyncError.get(ch.id)}`);
 }
 app.get('/broadcasts', requireLogin, async (req, res, next) => {
   try {
     const uid = req.session.user.id;
     // Page khulte hi YouTube se state refresh hoti hai (Studio se delete / manual Go Live yahin dikh jaate hain).
-    await autoSync(uid);
+    const syncErrors = await autoSync(uid);
     const filter = ['all', 'live', 'upcoming'].includes(req.query.f) ? req.query.f : 'all';
     // Completed/revoked broadcasts are never listed here. Public, unlisted and private all stay.
     const where = `AND COALESCE(b.lifecycle_status,'') NOT IN ('complete','revoked') ` + { all: `AND (b.created_at >= NOW() - INTERVAL '1 hour' OR b.lifecycle_status IN ${LIVE_STATES})`, live: `AND b.lifecycle_status IN ${LIVE_STATES}`, upcoming: `AND b.lifecycle_status IN ${UPCOMING_STATES}` }[filter];
     const broadcasts = await userBroadcasts(uid, where);
     const c = (await pool.query(`SELECT COUNT(*) FILTER(WHERE b.lifecycle_status IN ${LIVE_STATES})::int AS live, COUNT(*) FILTER(WHERE ${STARTABLE} AND b.created_at >= NOW() - INTERVAL '1 hour')::int AS startable
       FROM broadcasts b JOIN channels c ON c.id=b.channel_id JOIN google_accounts g ON g.id=c.google_account_id JOIN app_users u ON u.id=g.owner_user_id WHERE g.owner_user_id=$1 AND ${ACCESS}`, [uid])).rows[0];
-    res.render('broadcasts', { active: 'broadcasts', broadcasts, filter, liveCount: c.live, startable: c.startable });
+    res.render('broadcasts', { active: 'broadcasts', broadcasts, filter, liveCount: c.live, startable: c.startable, syncErrors });
   } catch (e) { next(e); }
 });
 app.post('/broadcasts/sync', requireLogin, async (req, res) => {
@@ -462,6 +468,12 @@ async function singleTransition(req, res, isStart) {
   }
   res.redirect(nextUrl(req, '/broadcasts'));
 }
+app.post('/broadcasts/:id/remove', requireLogin, async (req, res) => {
+  const b = await getBroadcast(req.session.user.id, req.params.id);
+  if (!b) flash(req, 'Broadcast not found.');
+  else { await pool.query('DELETE FROM broadcasts WHERE id=$1', [b.id]); flash(req, `"${b.title}" AJ Live ki list se hata di gayi (YouTube par kuch delete nahin hua).`); }
+  res.redirect(nextUrl(req, '/broadcasts'));
+});
 app.post('/broadcasts/:id/start', requireLogin, (req, res) => singleTransition(req, res, true));
 app.post('/broadcasts/:id/end', requireLogin, (req, res) => singleTransition(req, res, false));
 
@@ -470,6 +482,14 @@ app.post('/bulk/:action', requireLogin, async (req, res, next) => {
   try {
     const { action } = req.params;
     if (action === 'thumbnail') return next('route'); // /bulk/thumbnail ka apna handler neeche hai
+    if (action === 'remove') {
+      const picked = ids(req.body.broadcastIds);
+      if (!picked.length) { flash(req, 'Pehle kam se kam ek broadcast chuniye.'); return res.redirect(nextUrl(req, '/broadcasts')); }
+      const found = await userBroadcasts(req.session.user.id, 'AND b.id = ANY($2::bigint[])', [picked], 500);
+      if (found.length) await pool.query('DELETE FROM broadcasts WHERE id = ANY($1::bigint[])', [found.map(r => r.id)]);
+      flash(req, `${found.length} broadcast sirf AJ Live ki list se hata di gayi (YouTube par kuch delete nahin hua).`);
+      return res.redirect(nextUrl(req, '/broadcasts'));
+    }
     if (!['start', 'end', 'start-all', 'end-all'].includes(action)) return res.status(404).send('Not found');
     const isStart = action.startsWith('start'), all = action.endsWith('-all'), uid = req.session.user.id;
     let rows, skipped = [];
@@ -598,14 +618,15 @@ app.post('/bulk/thumbnail', requireLogin, upload.single('thumbnail'), async (req
     if (!req.file) throw new Error('Thumbnail JPG/PNG file chuniye.');
     // No selected IDs means apply to every currently-live broadcast.
     const rows = selected.length ? await userBroadcasts(req.session.user.id, 'AND b.id = ANY($2::bigint[])', [selected], 500) : await userBroadcasts(req.session.user.id, `AND b.lifecycle_status IN ${LIVE_STATES}`, [], 500);
-    await mapLimit(rows.filter(b => b.lifecycle_status === 'live' || b.lifecycle_status === 'liveStarting'), 2, async b => {
+    if (!rows.length) throw new Error(selected.length ? 'Chuni hui broadcasts nahin mili.' : 'Abhi koi Live broadcast nahin hai.');
+    await mapLimit(rows, 2, async b => {
       try { await checkDailyLimit(req.session.user, 'THUMBNAIL'); await yt.setThumbnail(b.google_account_id, b.youtube_broadcast_id, req.file.path); successes.push(`${b.channel_title}: updated`); await logAction(req.session.user.id,b.channel_id,'THUMBNAIL','success',b.youtube_broadcast_id); }
       catch(e) { failures.push(`${b.channel_title}: ${e.message}`); await logAction(req.session.user.id,b.channel_id,'THUMBNAIL','error',e.message); }
     });
     req.session.bulkResult = { summary: `Bulk thumbnail — ${successes.length} updated, ${failures.length} failed.`, successes, failures };
   } catch(e) { flash(req, `Bulk thumbnail failed: ${e.message}`); }
   finally { if (req.file) fs.promises.unlink(req.file.path).catch(() => {}); }
-  res.redirect('/broadcasts?f=live');
+  res.redirect('/broadcasts');
 });
 
 // ---------- history ----------

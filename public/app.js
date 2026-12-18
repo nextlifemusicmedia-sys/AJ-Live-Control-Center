@@ -37,6 +37,47 @@
     });
   });
 
+  // 5) Thumbnail Studio (Broadcasts page)
+  (function () {
+    var file = $('#tsFile'); if (!file) return;
+    var drop = $('#tsDrop'), empty = $('#tsEmpty'), prev = $('#tsPrev'), img = $('#tsImg'), nameEl = $('#tsName'), info = $('#tsInfo'), warn = $('#tsWarn');
+    var apply = $('#tsApply'), clear = $('#tsClear'), target = $('#tsTarget'), MAX = 2 * 1024 * 1024, url = null;
+    function reset() {
+      if (url) URL.revokeObjectURL(url); url = null; file.value = '';
+      empty.hidden = false; prev.hidden = true; warn.hidden = true; drop.classList.remove('has'); apply.disabled = true; clear.hidden = true;
+    }
+    function bad(msg) { window.alert(msg); reset(); }
+    function show(f) {
+      if (!f) return reset();
+      if (!/^image\/(jpeg|png)$/.test(f.type)) return bad('Sirf JPG ya PNG thumbnail chalega.');
+      if (f.size > MAX) return bad('Thumbnail 2 MB se chhota hona chahiye (YouTube ki limit).');
+      if (url) URL.revokeObjectURL(url); url = URL.createObjectURL(f);
+      img.onload = function () {
+        var ok = img.naturalWidth >= 640 && Math.abs(img.naturalWidth / img.naturalHeight - 16 / 9) < 0.04;
+        info.textContent = img.naturalWidth + '×' + img.naturalHeight + ' · ' + (f.size / 1024).toFixed(0) + ' KB';
+        warn.hidden = ok; if (!ok) { warn.textContent = '1280×720 (16:9) behtar rahega'; warn.className = 'pill warn'; }
+      };
+      img.src = url; nameEl.textContent = f.name;
+      empty.hidden = true; prev.hidden = false; drop.classList.add('has'); apply.disabled = false; clear.hidden = false;
+    }
+    file.addEventListener('change', function () { show(file.files && file.files[0]); });
+    clear.addEventListener('click', reset);
+    ['dragenter', 'dragover'].forEach(function (ev) { drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.add('over'); }); });
+    ['dragleave', 'drop'].forEach(function (ev) { drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.remove('over'); }); });
+    drop.addEventListener('drop', function (e) {
+      var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]; if (!f) return;
+      try { var dt = new DataTransfer(); dt.items.add(f); file.files = dt.files; } catch (_) {}
+      show(f);
+    });
+    function refreshTarget() {
+      var n = $$('.bcheck').filter(function (c) { return c.checked; }).length;
+      target.textContent = n ? n + ' broadcast chuni hui par lagega' : 'Koi selection nahin → sabhi Live par';
+      apply.dataset.confirm = n ? 'Thumbnail ' + n + ' chuni hui broadcast(s) par lagayein?' : 'Thumbnail abhi chal rahi SABHI Live broadcasts par lagayein?';
+    }
+    document.addEventListener('change', function (e) { if (e.target && e.target.classList && e.target.classList.contains('bcheck')) refreshTarget(); });
+    refreshTarget();
+  })();
+
   // 6) Go Live page ------------------------------------------------------
   var form = $('#golive'); if (!form) return;
   var enc = new TextEncoder(), LIM = 5000;

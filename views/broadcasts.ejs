@@ -9,6 +9,7 @@
 </div>
 
 <p class="hint">All view mein pichhle 1 ghante ki broadcasts aur sabhi currently-live broadcasts dikhte hain. Start All sirf pichhle 1 ghante ki ready broadcasts par chalega; bind na ho to Default key apne aap lag jaati hai. YouTube Studio se delete ki hui lives yahan se apne aap hat jaati hain.</p>
+<% if(syncErrors && syncErrors.length){ %><div class="alert error"><b>YouTube sync fail hua:</b><br><% syncErrors.forEach(function(x){ %><%= x %><br><% }) %><span class="muted">Is wajah se purani lives list se nahin hat paa rahi. Neeche "Remove" se hata sakte hain.</span></div><% } %>
 <div class="filters"><% [['all','All'],['live','Live'],['upcoming','Upcoming']].forEach(function(f){ %><a href="/broadcasts?f=<%= f[0] %>"<%- filter===f[0] ? ' class="on"' : '' %>><%= f[1] %></a><% }) %></div>
 
 <% if(!broadcasts.length){ %><div class="empty">Is filter mein koi broadcast nahin. Nayi broadcast banane ke liye Go Live dabayein.</div><% } else { %>
@@ -16,7 +17,23 @@
 <form method="post" id="bulkForm" style="padding:14px 16px 0"><input type="hidden" name="_next" value="/broadcasts?f=<%= filter %>">
   <div class="bulkbar"><label class="check"><input type="checkbox" data-selectall=".bcheck"> Sabhi chunein</label><span class="grow"></span>
   <button class="btn green sm" type="submit" formaction="/bulk/start" data-confirm="Selected broadcasts START karein?">▶ Start Selected</button>
-  <button class="btn danger sm" type="submit" formaction="/bulk/end" data-confirm="Selected broadcasts END karein? External encoder band nahi hoga.">■ End Selected</button><label class="muted">Common thumbnail <input type="file" name="thumbnail" accept="image/jpeg,image/png"></label><button class="ghost sm" type="submit" formaction="/bulk/thumbnail" formenctype="multipart/form-data" data-confirm="Selected live broadcasts ka thumbnail replace karein?">Apply Thumbnail (no selection = ALL Live)</button></div></form>
+  <button class="btn danger sm" type="submit" formaction="/bulk/end" data-confirm="Selected broadcasts END karein? External encoder band nahi hoga.">■ End Selected</button>
+  <button class="ghost sm" type="submit" formaction="/bulk/remove" data-confirm="Selected broadcasts sirf AJ Live ki list se hataen? YouTube par kuch delete nahin hoga.">🗑 Remove Selected</button></div>
+  <section class="thumbstudio" id="thumbStudio">
+    <div class="ts-head"><div><h3>🖼 Thumbnail Studio</h3><p class="muted">Ek thumbnail chuniye aur ek click mein kai lives par laga dein.</p></div><span class="pill mid" id="tsTarget">Koi selection nahin → sabhi Live par</span></div>
+    <div class="ts-body">
+      <label class="dropzone" id="tsDrop" for="tsFile">
+        <input type="file" name="thumbnail" id="tsFile" accept="image/jpeg,image/png" hidden>
+        <div class="dz-empty" id="tsEmpty"><span class="dz-ico">⬆</span><b>Thumbnail yahan drop karein</b><span>ya click karke file chunein</span><small>JPG / PNG · 1280×720 (16:9) · max 2 MB</small></div>
+        <div class="dz-prev" id="tsPrev" hidden><img id="tsImg" alt="Thumbnail preview"><div class="dz-meta"><b id="tsName"></b><span id="tsInfo"></span><span class="pill" id="tsWarn" hidden></span></div></div>
+      </label>
+      <div class="ts-actions">
+        <button class="btn" type="submit" id="tsApply" formaction="/bulk/thumbnail" formenctype="multipart/form-data" data-confirm="Thumbnail apply karein?" disabled>Apply thumbnail</button>
+        <button class="ghost" type="button" id="tsClear" hidden>✕ Hatayein</button>
+        <p class="hint">Upar table mein lives chun lein to sirf wahi; kuch na chunein to sabhi Live (abhi chal rahi) broadcasts par lagega.</p>
+      </div>
+    </div>
+  </section></form>
 <div class="tablewrap"><table><thead><tr><th></th><th>Channel</th><th>Live title</th><th>Schedule</th><th>Status</th><th>Stream</th><th>Controls</th></tr></thead><tbody>
 <% broadcasts.forEach(function(b){ const st = b.lifecycle_status||'unknown'; %>
 <tr><td><input class="bcheck" type="checkbox" form="bulkForm" name="broadcastIds" value="<%= b.id %>"></td>
@@ -26,6 +43,7 @@
 <td><% if(b.youtube_stream_id){ %><span class="pill ok">bound</span><% } else if(st==='complete'||st==='revoked'){ %>—<% } else { %><a href="/broadcasts/<%= b.id %>/edit"><span class="pill warn">bind karein</span></a><% } %></td>
 <td><div class="actions"><a class="btn ghost sm" href="/broadcasts/<%= b.id %>/edit">Edit</a><% if(b.youtube_url){ %><a class="btn ghost sm" target="_blank" rel="noopener" href="<%= b.youtube_url %>">YouTube ↗</a><% } %>
 <% if(st!=='complete' && st!=='revoked' && st!=='live' && st!=='liveStarting'){ %><form method="post" action="/broadcasts/<%= b.id %>/start" data-confirm="Ye broadcast START karein?"><input type="hidden" name="_next" value="/broadcasts?f=<%= filter %>"><button class="green sm" type="submit">Start</button></form><% } %>
+<form method="post" action="/broadcasts/<%= b.id %>/remove" data-confirm="Ye broadcast sirf AJ Live ki list se hataen? YouTube par kuch delete nahin hoga."><input type="hidden" name="_next" value="/broadcasts?f=<%= filter %>"><button class="ghost sm" type="submit" title="List se hataein">🗑 Remove</button></form>
 <% if(st==='live' || st==='liveStarting' || st==='testing'){ %><form method="post" action="/broadcasts/<%= b.id %>/end" data-confirm="Ye broadcast END karein? Encoder band nahi hoga."><input type="hidden" name="_next" value="/broadcasts?f=<%= filter %>"><button class="danger sm" type="submit">End</button></form><% } %></div></td></tr>
 <% }) %></tbody></table></div></div>
 <% } %>
