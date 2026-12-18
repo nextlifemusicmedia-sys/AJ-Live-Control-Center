@@ -130,3 +130,6 @@ code.c{padding:3px 8px;border-radius:8px;background:rgba(255,255,255,.07);letter
 .footnote{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;color:var(--muted);font-size:12px;padding:18px 4px 8px}
 .footnote a{color:#ff7184}
 .hint{font-size:13px;color:var(--muted);margin:6px 0 0}
+
+/* Default key box (Bind section) */
+.defbox{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:12px 14px;margin:10px 0 0;border-radius:14px;background:rgba(57,217,138,.08);border:1px solid rgba(57,217,138,.28)}

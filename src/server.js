@@ -16,6 +16,12 @@ const yt = require('./youtube');
 
 const scrypt = promisify(crypto.scrypt);
 const app = express();
+// Express 4 async handlers ke errors apne aap pakadta nahin; yahan har route handler ko wrap karte hain taaki DB/YouTube error se server crash na ho.
+for (const m of ['get', 'post']) {
+  const orig = app[m].bind(app);
+  app[m] = (p, ...h) => h.length ? orig(p, ...h.map(f => (typeof f === 'function' && f.length < 4)
+    ? (req, res, next) => { try { Promise.resolve(f(req, res, next)).catch(next); } catch (e) { next(e); } } : f)) : orig(p);
+}
 const PORT = process.env.PORT || 10000;
 const upload = multer({ dest: '/tmp/aj-live-thumbnails', limits: { fileSize: 5 * 1024 * 1024 }, fileFilter: (req, file, cb) => {
   const ok = ['image/jpeg', 'image/png'].includes(file.mimetype);
@@ -38,7 +44,7 @@ app.use(session({
 app.use((req, res, next) => {
   if (!req.session.csrfToken) req.session.csrfToken = crypto.randomBytes(24).toString('hex');
   res.locals.csrfToken = req.session.csrfToken;
-  if (req.method === 'POST' && req.path !== '/login' && req.path !== '/golive' && !req.path.endsWith('/thumbnail') && req.body?._csrf !== req.session.csrfToken) {
+  if (req.method === 'POST' && req.path !== '/login' && req.path !== '/golive' && !req.path.endsWith('/thumbnail') && (req.body?._csrf || req.get('x-csrf-token')) !== req.session.csrfToken) {
     return res.status(403).send('Security token expired. Refresh the page and try again.');
   }
   next();
@@ -168,11 +174,13 @@ async function runTransition(user, rows, isStart) {
   const successes = [], failures = rows.slice(todo.length).map(b => `${b.channel_title}: ${b.title} — aaj ki ${verb} limit poori ho gayi`);
   await mapLimit(todo, 3, async b => {
     try {
-      const out = await yt.transitionBroadcast(b.google_account_id, b.youtube_broadcast_id, isStart ? 'live' : 'complete');
+      const out = await yt.transitionBroadcast(b.google_account_id, b.youtube_broadcast_id, isStart ? 'live' : 'complete', { channelRow: { id: b.channel_id } });
       await pool.query('UPDATE broadcasts SET lifecycle_status=$2,last_synced_at=NOW() WHERE id=$1', [b.id, out.status?.lifeCycleStatus || (isStart ? 'live' : 'complete')]);
       await logAction(user.id, b.channel_id, verb, 'success', b.youtube_broadcast_id);
       successes.push(`${b.channel_title}: ${b.title}`);
     } catch (e) {
+      // Studio se delete ho chuki live DB se bhi hata do.
+      if (e.code === 'BROADCAST_GONE') await pool.query('DELETE FROM broadcasts WHERE id=$1', [b.id]).catch(() => {});
       await logAction(user.id, b.channel_id, verb, 'error', e.message);
       failures.push(`${b.channel_title}: ${b.title} — ${e.message}`);
     }
@@ -341,11 +349,12 @@ app.get('/dashboard', (req, res) => res.redirect('/'));
 app.get('/', requireLogin, async (req, res, next) => {
   try {
     const uid = req.session.user.id;
+    await autoSync(uid);
     const accounts = (await pool.query('SELECT id,google_email FROM google_accounts WHERE owner_user_id=$1', [uid])).rows;
     const channels = await userChannels(uid);
     const c = (await pool.query(`SELECT COUNT(*) FILTER(WHERE b.lifecycle_status IN ${LIVE_STATES})::int AS live,
       COUNT(*) FILTER(WHERE b.lifecycle_status IN ${UPCOMING_STATES})::int AS upcoming,
-      COUNT(*) FILTER(WHERE ${STARTABLE} AND b.created_at >= NOW() - INTERVAL '1 hour' AND b.youtube_stream_id IS NOT NULL)::int AS startable
+      COUNT(*) FILTER(WHERE ${STARTABLE} AND b.created_at >= NOW() - INTERVAL '1 hour')::int AS startable
       FROM broadcasts b JOIN channels c ON c.id=b.channel_id JOIN google_accounts g ON g.id=c.google_account_id JOIN app_users u ON u.id=g.owner_user_id WHERE g.owner_user_id=$1 AND ${ACCESS}`, [uid])).rows[0];
     const logs = (await pool.query(`SELECT a.*,c.title AS channel_title FROM activity_logs a LEFT JOIN channels c ON c.id=a.channel_id WHERE a.user_id=$1 AND ${VISIBLE_LOG} ORDER BY a.created_at DESC LIMIT 5`, [uid])).rows;
     res.render('home', { active: 'home', accounts, channels, counts: { live: c.live }, upcomingCount: c.upcoming, startable: c.startable, logs, usage: await usageToday(uid) });
@@ -384,7 +393,7 @@ app.post('/golive', requireLogin, upload.single('thumbnail'), async (req, res) =
           madeForKids: req.body.madeForKids === 'true', thumbnailPath: req.file?.path
         });
         await logAction(req.session.user.id, ch.id, 'CREATE / SCHEDULE', 'success', `Created broadcast ${b.id}`);
-        successes.push(`${ch.title}: ${title}`);
+        successes.push(`${ch.title}: ${title}${b.ajBind?.ok ? (b.ajBind.auto ? ' — Default key bind ho gayi' : ' — stream bind ho gayi') : ` — stream bind nahin hui (${b.ajBind?.error || 'unknown'}); Edit se bind karein`}`);
       } catch (e) {
         failures.push(`${ch?.title || id}: ${e.message}`);
         if (ch) await logAction(req.session.user.id, ch.id, 'CREATE / SCHEDULE', 'error', e.message);
@@ -414,25 +423,29 @@ app.post('/channels/:id/sync', requireLogin, async (req, res) => {
 
 // ---------- broadcasts ----------
 // Page open karne par har channel zyada se zyada 5 minute mein ek baar auto-sync hota hai.
-const SYNC_GAP_MS = 5 * 60 * 1000;
+const SYNC_GAP_MS = 15 * 1000;
 const lastAutoSync = new Map();
+async function autoSync(uid) {
+  const channelsToRefresh = await userChannels(uid);
+  await mapLimit(channelsToRefresh.filter(ch => Date.now() - (lastAutoSync.get(ch.id) || 0) >= SYNC_GAP_MS), 3, async ch => { try { await yt.refreshBroadcasts(ch.google_account_id, ch); lastAutoSync.set(ch.id, Date.now()); } catch (e) { console.warn('[auto broadcast refresh]', ch.title, e.message); } });
+}
 app.get('/broadcasts', requireLogin, async (req, res, next) => {
   try {
     const uid = req.session.user.id;
-    // Quietly refresh YouTube state on page load; no manual Sync button is needed.
-    const channelsToRefresh = await userChannels(uid);
-    await mapLimit(channelsToRefresh.filter(ch => Date.now() - (lastAutoSync.get(ch.id) || 0) >= SYNC_GAP_MS), 3, async ch => { try { await yt.refreshBroadcasts(ch.google_account_id, ch); lastAutoSync.set(ch.id, Date.now()); } catch (e) { console.warn('[auto broadcast refresh]', ch.title, e.message); } });
+    // Page khulte hi YouTube se state refresh hoti hai (Studio se delete / manual Go Live yahin dikh jaate hain).
+    await autoSync(uid);
     const filter = ['all', 'live', 'upcoming'].includes(req.query.f) ? req.query.f : 'all';
     // Completed/revoked broadcasts are never listed here. Public, unlisted and private all stay.
     const where = `AND COALESCE(b.lifecycle_status,'') NOT IN ('complete','revoked') ` + { all: `AND (b.created_at >= NOW() - INTERVAL '1 hour' OR b.lifecycle_status IN ${LIVE_STATES})`, live: `AND b.lifecycle_status IN ${LIVE_STATES}`, upcoming: `AND b.lifecycle_status IN ${UPCOMING_STATES}` }[filter];
     const broadcasts = await userBroadcasts(uid, where);
-    const c = (await pool.query(`SELECT COUNT(*) FILTER(WHERE b.lifecycle_status IN ${LIVE_STATES})::int AS live, COUNT(*) FILTER(WHERE ${STARTABLE} AND b.created_at >= NOW() - INTERVAL '1 hour' AND b.youtube_stream_id IS NOT NULL)::int AS startable
+    const c = (await pool.query(`SELECT COUNT(*) FILTER(WHERE b.lifecycle_status IN ${LIVE_STATES})::int AS live, COUNT(*) FILTER(WHERE ${STARTABLE} AND b.created_at >= NOW() - INTERVAL '1 hour')::int AS startable
       FROM broadcasts b JOIN channels c ON c.id=b.channel_id JOIN google_accounts g ON g.id=c.google_account_id JOIN app_users u ON u.id=g.owner_user_id WHERE g.owner_user_id=$1 AND ${ACCESS}`, [uid])).rows[0];
     res.render('broadcasts', { active: 'broadcasts', broadcasts, filter, liveCount: c.live, startable: c.startable });
   } catch (e) { next(e); }
 });
 app.post('/broadcasts/sync', requireLogin, async (req, res) => {
   const channels = await userChannels(req.session.user.id);
+  channels.forEach(ch => lastAutoSync.set(ch.id, Date.now()));
   const failures = []; let okCount = 0;
   await mapLimit(channels, 3, async ch => {
     try { await yt.refreshBroadcasts(ch.google_account_id, ch); okCount++; } catch (e) { failures.push(`${ch.title}: ${e.message}`); }
@@ -456,15 +469,13 @@ app.post('/broadcasts/:id/end', requireLogin, (req, res) => singleTransition(req
 app.post('/bulk/:action', requireLogin, async (req, res, next) => {
   try {
     const { action } = req.params;
+    if (action === 'thumbnail') return next('route'); // /bulk/thumbnail ka apna handler neeche hai
     if (!['start', 'end', 'start-all', 'end-all'].includes(action)) return res.status(404).send('Not found');
     const isStart = action.startsWith('start'), all = action.endsWith('-all'), uid = req.session.user.id;
     let rows, skipped = [];
     if (all) {
       rows = await userBroadcasts(uid, isStart ? `AND ${STARTABLE} AND b.created_at >= NOW() - INTERVAL '1 hour'` : `AND b.lifecycle_status IN ${LIVE_STATES}`, [], 500);
-      if (isStart) {
-        skipped = rows.filter(b => !b.youtube_stream_id).map(b => `${b.channel_title}: ${b.title} — stream bind nahin hai (Edit se bind karein)`);
-        rows = rows.filter(b => b.youtube_stream_id);
-      }
+      // Bind na ho to Start ke samay channel ki Default key apne aap bind ho jaati hai.
       if (!rows.length && !skipped.length) { flash(req, isStart ? `Start karne layak koi broadcast nahin (pichhle 1 ghante mein bani ready broadcasts). YouTube par koi eligible broadcast nahin mili.` : 'Abhi koi broadcast live nahin hai.'); return res.redirect(nextUrl(req, '/broadcasts')); }
     } else {
       const picked = ids(req.body.broadcastIds);
@@ -513,20 +524,41 @@ app.post('/broadcasts/:id/reuse', requireLogin, async (req, res) => {
 app.get('/broadcasts/:id/edit', requireLogin, async (req, res) => {
   const b = await getBroadcast(req.session.user.id, req.params.id);
   if (!b) return res.redirect('/broadcasts');
-  let streams = [];
-  try { streams = (await yt.listStreams(b.google_account_id)).filter(x => x.contentDetails?.isReusable !== false).map(x => ({ id: x.id, title: x.snippet?.title || x.id, status: x.status?.streamStatus || 'unknown' })); } catch (e) { console.warn('[stream list for edit]', e.message); }
+  let streams = [], defaultStreamId = null, autoBound = null, streamError = null;
+  try {
+    const raw = await yt.listStreams(b.google_account_id);
+    const def = await yt.resolveDefaultStream(b.google_account_id, { id: b.channel_id }, raw);
+    defaultStreamId = def?.id || null;
+    streams = raw.filter(x => x.contentDetails?.isReusable !== false).map(x => ({ id: x.id, title: x.snippet?.title || x.id, status: x.status?.streamStatus || 'unknown', isDefault: x.id === defaultStreamId }));
+    // Bind maanga ja raha hai aur koi stream bound nahin -> Default key apne aap bind + save.
+    if (def && !b.youtube_stream_id && ['created', 'ready', 'testing'].includes(b.lifecycle_status)) {
+      try {
+        await yt.bindBroadcast(b.google_account_id, b.youtube_broadcast_id, def.id);
+        await pool.query('UPDATE broadcasts SET youtube_stream_id=$2,last_synced_at=NOW() WHERE id=$1', [b.id, def.id]);
+        await logAction(req.session.user.id, b.channel_id, 'BIND STREAM', 'success', `Default key auto-bound ${def.id}`);
+        b.youtube_stream_id = def.id; autoBound = def.snippet?.title || 'Default key';
+      } catch (e) { streamError = `Default key auto-bind nahin ho saki: ${e.message}`; }
+    }
+  } catch (e) { console.warn('[stream list for edit]', e.message); streamError = `Streams load nahin hui: ${e.message}`; }
+  streams.sort((a, c) => Number(c.isDefault) - Number(a.isDefault)); // Default key sabse upar
   let details = {}; try { details = await yt.getBroadcastDetails(b.google_account_id, b.youtube_broadcast_id); } catch (e) {}
-  res.render('edit', { active: 'broadcasts', b, streams, details });
+  res.render('edit', { active: 'broadcasts', b, streams, details, defaultStreamId, autoBound, streamError });
 });
 app.post('/broadcasts/:id/bind', requireLogin, async (req, res) => {
   const b = await getBroadcast(req.session.user.id, req.params.id);
   try {
     if (!b) throw new Error('Broadcast not found.');
-    if (!req.body.streamId) throw new Error('Select an existing reusable YouTube Live Stream.');
-    await yt.bindBroadcast(b.google_account_id, b.youtube_broadcast_id, req.body.streamId);
-    await pool.query('UPDATE broadcasts SET youtube_stream_id=$2,last_synced_at=NOW() WHERE id=$1', [b.id, req.body.streamId]);
-    await logAction(req.session.user.id, b.channel_id, 'BIND STREAM', 'success', `Bound stream ${req.body.streamId}`);
-    flash(req, 'Reusable YouTube Live Stream bind ho gayi.');
+    let streamId = String(req.body.streamId || '');
+    if (!streamId) throw new Error('Default key ya koi reusable YouTube Live Stream chuniye.');
+    if (streamId === 'default') {
+      const def = await yt.resolveDefaultStream(b.google_account_id, { id: b.channel_id });
+      if (!def) throw new Error('Is channel par Default stream key nahin mili.');
+      streamId = def.id;
+    }
+    await yt.bindBroadcast(b.google_account_id, b.youtube_broadcast_id, streamId);
+    await pool.query('UPDATE broadcasts SET youtube_stream_id=$2,last_synced_at=NOW() WHERE id=$1', [b.id, streamId]);
+    await logAction(req.session.user.id, b.channel_id, 'BIND STREAM', 'success', `Bound stream ${streamId}`);
+    flash(req, 'Stream bind ho gayi.');
   } catch (e) { if (b) await logAction(req.session.user.id, b.channel_id, 'BIND STREAM', 'error', e.message); flash(req, `Stream bind failed: ${e.message}`); }
   res.redirect(`/broadcasts/${encodeURIComponent(req.params.id)}/edit`);
 });

@@ -75,6 +75,7 @@ async function migrate() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       UNIQUE(google_account_id, youtube_channel_id)
     );
+    ALTER TABLE channels ADD COLUMN IF NOT EXISTS default_stream_id TEXT;
     CREATE TABLE IF NOT EXISTS broadcasts (
       id BIGSERIAL PRIMARY KEY,
       channel_id BIGINT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,

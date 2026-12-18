@@ -4,19 +4,19 @@
 </div></div>
 
 <div class="ctarow" style="grid-template-columns:1fr 1fr;margin-bottom:18px">
-  <form method="post" action="/bulk/start-all" data-confirm="Sabhi ready broadcasts START karein? Har broadcast ki linked YouTube stream 'active' honi chahiye."><input type="hidden" name="_next" value="/broadcasts"><button class="cta green" type="submit">▶ Start All<small><%= startable %> ready (stream bound)</small></button></form>
+  <form method="post" action="/bulk/start-all" data-confirm="Sabhi ready broadcasts START karein? Har broadcast ki linked YouTube stream 'active' honi chahiye."><input type="hidden" name="_next" value="/broadcasts"><button class="cta green" type="submit">▶ Start All<small><%= startable %> ready</small></button></form>
   <form method="post" action="/bulk/end-all" data-confirm="Sabhi live broadcasts END karein? External encoder band nahi hoga."><input type="hidden" name="_next" value="/broadcasts"><button class="cta stop" type="submit">■ Stop All<small><%= liveCount %> live abhi</small></button></form>
 </div>
 
-<p class="hint">All view mein pichhle 1 ghante ki broadcasts aur sabhi currently-live broadcasts dikhte hain. Start All sirf pichhle 1 ghante ki ready broadcasts par chalega.</p>
+<p class="hint">All view mein pichhle 1 ghante ki broadcasts aur sabhi currently-live broadcasts dikhte hain. Start All sirf pichhle 1 ghante ki ready broadcasts par chalega; bind na ho to Default key apne aap lag jaati hai. YouTube Studio se delete ki hui lives yahan se apne aap hat jaati hain.</p>
 <div class="filters"><% [['all','All'],['live','Live'],['upcoming','Upcoming']].forEach(function(f){ %><a href="/broadcasts?f=<%= f[0] %>"<%- filter===f[0] ? ' class="on"' : '' %>><%= f[1] %></a><% }) %></div>
 
 <% if(!broadcasts.length){ %><div class="empty">Is filter mein koi broadcast nahin. Nayi broadcast banane ke liye Go Live dabayein.</div><% } else { %>
 <div class="card" style="padding:0">
-<form method="post" enctype="multipart/form-data" id="bulkForm"  style="padding:14px 16px 0"><input type="hidden" name="_next" value="/broadcasts?f=<%= filter %>">
+<form method="post" id="bulkForm" style="padding:14px 16px 0"><input type="hidden" name="_next" value="/broadcasts?f=<%= filter %>">
   <div class="bulkbar"><label class="check"><input type="checkbox" data-selectall=".bcheck"> Sabhi chunein</label><span class="grow"></span>
   <button class="btn green sm" type="submit" formaction="/bulk/start" data-confirm="Selected broadcasts START karein?">▶ Start Selected</button>
-  <button class="btn danger sm" type="submit" formaction="/bulk/end" data-confirm="Selected broadcasts END karein? External encoder band nahi hoga.">■ End Selected</button><label class="muted">Common thumbnail <input type="file" name="thumbnail" accept="image/jpeg,image/png"></label><button class="ghost sm" type="submit" formaction="/bulk/thumbnail" data-confirm="Selected live broadcasts ka thumbnail replace karein?">Apply Thumbnail (no selection = ALL Live)</button></div></form>
+  <button class="btn danger sm" type="submit" formaction="/bulk/end" data-confirm="Selected broadcasts END karein? External encoder band nahi hoga.">■ End Selected</button><label class="muted">Common thumbnail <input type="file" name="thumbnail" accept="image/jpeg,image/png"></label><button class="ghost sm" type="submit" formaction="/bulk/thumbnail" formenctype="multipart/form-data" data-confirm="Selected live broadcasts ka thumbnail replace karein?">Apply Thumbnail (no selection = ALL Live)</button></div></form>
 <div class="tablewrap"><table><thead><tr><th></th><th>Channel</th><th>Live title</th><th>Schedule</th><th>Status</th><th>Stream</th><th>Controls</th></tr></thead><tbody>
 <% broadcasts.forEach(function(b){ const st = b.lifecycle_status||'unknown'; %>
 <tr><td><input class="bcheck" type="checkbox" form="bulkForm" name="broadcastIds" value="<%= b.id %>"></td>

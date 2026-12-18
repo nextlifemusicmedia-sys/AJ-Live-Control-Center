@@ -77,6 +77,24 @@ async function listStreams(accountId) {
   } while (pageToken && items.length < 200);
   return items;
 }
+
+// ---- Default stream key (channel ki "Default stream key" reusable stream) ----
+const isDefaultTitle = t => /default|डिफ़ॉल्ट|डिफॉल्ट|डिफ़ाल्ट/i.test(t || '');
+function pickDefaultStream(streams, savedId) {
+  const usable = streams.filter(x => x.contentDetails?.isReusable !== false);
+  return usable.find(x => x.snippet?.isDefaultStream === true)
+    || usable.find(x => isDefaultTitle(x.snippet?.title))
+    || (savedId && usable.find(x => x.id === savedId))
+    || null;
+}
+// Channel ki default stream dhoondho aur DB mein save kar do (channels.default_stream_id).
+async function resolveDefaultStream(accountId, channelRow, streams) {
+  const list = streams || await listStreams(accountId);
+  const saved = channelRow.default_stream_id || (await pool.query('SELECT default_stream_id FROM channels WHERE id=$1', [channelRow.id])).rows[0]?.default_stream_id;
+  const found = pickDefaultStream(list, saved);
+  if (found && found.id !== saved) await pool.query('UPDATE channels SET default_stream_id=$2 WHERE id=$1', [channelRow.id, found.id]);
+  return found;
+}
 async function createBroadcast(accountId, channelId, data) {
   const auth = await authForAccount(accountId);
   const yt = google.youtube({ version: 'v3', auth });
@@ -108,20 +126,35 @@ async function createBroadcast(accountId, channelId, data) {
     [channelId, broadcast.id, data.title, data.description || '', body.snippet.scheduledStartTime,
      body.status.privacyStatus, broadcast.status?.lifeCycleStatus || 'created', `https://www.youtube.com/watch?v=${broadcast.id}`]
   );
-  if (data.streamId) {
-    await bindBroadcast(accountId, broadcast.id, data.streamId);
-    await pool.query('UPDATE broadcasts SET youtube_stream_id=$2,last_synced_at=NOW() WHERE channel_id=$1 AND youtube_broadcast_id=$3', [channelId, data.streamId, broadcast.id]);
+  // Stream nahin di gayi to channel ki Default key apne aap bind aur save ho jaati hai.
+  try {
+    let streamId = data.streamId;
+    if (!streamId) {
+      const def = await resolveDefaultStream(accountId, { id: channelId });
+      streamId = def?.id;
+    }
+    if (streamId) {
+      await bindBroadcast(accountId, broadcast.id, streamId);
+      await pool.query('UPDATE broadcasts SET youtube_stream_id=$2,last_synced_at=NOW() WHERE channel_id=$1 AND youtube_broadcast_id=$3', [channelId, streamId, broadcast.id]);
+      broadcast.ajBind = { ok: true, streamId, auto: !data.streamId };
+    } else broadcast.ajBind = { ok: false, error: 'Channel par Default stream key nahin mili.' };
+  } catch (e) {
+    broadcast.ajBind = { ok: false, error: e.message };
+    if (data.streamId) throw e;
   }
   return broadcast;
 }
 async function refreshBroadcasts(accountId, channelRow) {
   const auth = await authForAccount(accountId);
   const yt = google.youtube({ version: 'v3', auth });
-  const items = []; let pageToken;
+  const all = []; let pageToken;
   do {
     const res = await yt.liveBroadcasts.list({ part: ['id','snippet','status','contentDetails'], mine: true, broadcastType: 'all', maxResults: 50, pageToken });
-    items.push(...(res.data.items || [])); pageToken = res.data.nextPageToken;
-  } while (pageToken && items.length < 200);
+    all.push(...(res.data.items || [])); pageToken = res.data.nextPageToken;
+  } while (pageToken && all.length < 1000);
+  const truncated = Boolean(pageToken);
+  // Ek Google token ki list mein us token ke channel ki hi broadcasts aati hain; unhe sirf usi channel ki row mein rakho.
+  const items = all.filter(b => !b.snippet?.channelId || !channelRow.youtube_channel_id || b.snippet.channelId === channelRow.youtube_channel_id);
   for (const b of items) {
     const state = b.status?.lifeCycleStatus;
     if (state === 'complete' || state === 'revoked') {
@@ -143,6 +176,14 @@ async function refreshBroadcasts(accountId, channelRow) {
        b.status?.lifeCycleStatus || 'unknown',`https://www.youtube.com/watch?v=${b.id}`]
     );
   }
+  // YouTube Studio se delete ki gayi live ab YouTube ki list mein nahin hoti -> yahan se bhi hata do.
+  // (Poori list mili ho tabhi; abhi-abhi bani row ko 2 minute ka samay diya jaata hai.)
+  if (!truncated) {
+    await pool.query(
+      `DELETE FROM broadcasts WHERE channel_id=$1 AND NOT (youtube_broadcast_id = ANY($2::text[])) AND created_at < NOW() - INTERVAL '2 minutes'`,
+      [channelRow.id, items.map(b => b.id)]
+    );
+  }
   return items;
 }
 async function bindBroadcast(accountId, broadcastId, streamId) {
@@ -155,19 +196,59 @@ async function bindBroadcast(accountId, broadcastId, streamId) {
   const result = await yt.liveBroadcasts.bind({ id: broadcastId, streamId, part: ['id', 'snippet', 'contentDetails', 'status'] });
   return result.data;
 }
-async function transitionBroadcast(accountId, broadcastId, status) {
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+function goneError() {
+  const e = new Error('YouTube par ye live ab nahin hai (Studio se delete ho chuki hai). List se hata di gayi, Sync karein.');
+  e.code = 'BROADCAST_GONE'; return e;
+}
+const isNotFound = e => e?.code === 404 || e?.status === 404 || /not ?found/i.test(e?.message || '');
+async function waitForState(yt, broadcastId, wanted, tries = 15) {
+  for (let i = 0; i < tries; i++) {
+    const r = await yt.liveBroadcasts.list({ part: ['id','status'], id: [broadcastId] });
+    const st = r.data.items?.[0]?.status?.lifeCycleStatus;
+    if (wanted.includes(st)) return st;
+    await sleep(2000);
+  }
+  return null;
+}
+async function transitionBroadcast(accountId, broadcastId, status, opts = {}) {
   const auth = await authForAccount(accountId);
   const yt = google.youtube({ version: 'v3', auth });
+  const cur = await yt.liveBroadcasts.list({ part: ['id','snippet','status','contentDetails'], id: [broadcastId] });
+  const b = cur.data.items?.[0];
+  if (!b) throw goneError();
+  const state = b.status?.lifeCycleStatus;
+  // Pehle se wahi state hai (jaise Studio se manual Go Live kar diya) -> error nahin, bas sync kar do.
+  if (status === 'complete' && (state === 'complete' || state === 'revoked')) return b;
+  if (status === 'live' && (state === 'live' || state === 'liveStarting')) return b;
   if (status === 'live' || status === 'testing') {
-    const b = await yt.liveBroadcasts.list({ part: ['id','contentDetails'], id: [broadcastId] });
-    const streamId = b.data.items?.[0]?.contentDetails?.boundStreamId;
-    if (!streamId) throw new Error('इस Broadcast के साथ कोई Stream bind नहीं है।');
+    let streamId = b.contentDetails?.boundStreamId;
+    if (!streamId && opts.channelRow) {
+      // Bind nahin hai -> channel ki Default key apne aap bind karo.
+      const def = await resolveDefaultStream(accountId, opts.channelRow);
+      if (def) { await yt.liveBroadcasts.bind({ id: broadcastId, streamId: def.id, part: ['id','contentDetails'] }); streamId = def.id; }
+    }
+    if (!streamId) throw new Error('इस Broadcast के साथ कोई Stream bind नहीं है और Default key भी नहीं मिली। Edit में जाकर stream bind करें।');
     const s = await yt.liveStreams.list({ part: ['id','status'], id: [streamId] });
     const streamStatus = s.data.items?.[0]?.status?.streamStatus;
     if (streamStatus !== 'active') throw new Error(`YouTube Live Stream अभी active नहीं है (status: ${streamStatus || 'unknown'}). पहले अपने external encoder से वीडियो भेजें।`);
+    // Monitor stream chalu ho to YouTube seedha live nahin karne deta: pehle testing, phir live.
+    if (status === 'live' && (state === 'created' || state === 'ready') && b.contentDetails?.monitorStream?.enableMonitorStream !== false) {
+      await yt.liveBroadcasts.transition({ id: broadcastId, broadcastStatus: 'testing', part: ['id','status'] });
+      if (!(await waitForState(yt, broadcastId, ['testing', 'live', 'liveStarting']))) throw new Error('Broadcast testing state mein nahin pahunchi. Thodi der baad dobara Start karein.');
+    } else if (status === 'live' && state === 'testStarting') {
+      if (!(await waitForState(yt, broadcastId, ['testing', 'live', 'liveStarting']))) throw new Error('Broadcast testing state mein nahin pahunchi. Thodi der baad dobara Start karein.');
+    }
   }
-  const result = await yt.liveBroadcasts.transition({ id: broadcastId, broadcastStatus: status, part: ['id','snippet','status'] });
-  return result.data;
+  try {
+    const result = await yt.liveBroadcasts.transition({ id: broadcastId, broadcastStatus: status, part: ['id','snippet','status'] });
+    return result.data;
+  } catch (e) {
+    if (isNotFound(e)) throw goneError();
+    // Beech mein hi live ho chuki ho (redundantTransition) to ise success maano.
+    if (/redundantTransition/i.test(e?.message || '') || e?.errors?.some?.(x => x.reason === 'redundantTransition')) return { ...b, status: { ...b.status, lifeCycleStatus: status } };
+    throw e;
+  }
 }
 async function updateBroadcast(accountId, broadcastId, data) {
   const auth = await authForAccount(accountId);
@@ -218,4 +299,4 @@ async function setThumbnail(accountId, broadcastId, filePath) {
   const result = await yt.thumbnails.set({ videoId: broadcastId, media: { body: require('fs').createReadStream(filePath) } });
   return result.data;
 }
-module.exports = { oauthClient, SCOPES, saveTokens, authForAccount, discoverChannels, listStreams, createBroadcast, refreshBroadcasts, bindBroadcast, transitionBroadcast, updateBroadcast, setThumbnail, getBroadcastDetails };
+module.exports = { resolveDefaultStream, pickDefaultStream, oauthClient, SCOPES, saveTokens, authForAccount, discoverChannels, listStreams, createBroadcast, refreshBroadcasts, bindBroadcast, transitionBroadcast, updateBroadcast, setThumbnail, getBroadcastDetails };
