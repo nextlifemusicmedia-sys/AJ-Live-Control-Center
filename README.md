@@ -81,7 +81,7 @@ The OAuth request uses YouTube management scope plus `openid`, `email`, and `pro
 
 Before showing this publicly or allowing wider use:
 
-- Replace `REPLACE_WITH_REAL_CONTACT_EMAIL` on the legal pages with a monitored contact address and have the policy/terms reviewed for your actual operation.
+- Public contact email configured on the login, Privacy Policy, Terms of Use and Data Deletion pages: `abhijangra9053@gmail.com`. Ensure this inbox is monitored. Review the policy/terms against the live production data flows before public release.
 - Complete Google OAuth verification / YouTube API compliance and quota requirements applicable to the project.
 - Test with a non-production YouTube channel first, including account separation, stream binding, bulk partial failures, thumbnail upload and data deletion.
 - Review user limits after changing them; channel limits also gate which channel records are accessible to standard users.
